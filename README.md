@@ -1,0 +1,238 @@
+# mobile-journey-finder
+
+[![ci](https://github.com/msr2604/mobile-journey-finder/actions/workflows/ci.yml/badge.svg)](https://github.com/msr2604/mobile-journey-finder/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/msr2604/mobile-journey-finder/blob/main/LICENSE)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://github.com/msr2604/mobile-journey-finder/blob/main/CONTRIBUTING.md)
+
+🧭 **Name a mobile app. Get back what people actually do with it: a list of user journeys,
+each one backed by a quote from a public page, and every quote checked on that page.**
+
+The command is `journey-finder`. It reads what the public can read about an app (its
+store listing, help centre, release notes, reviews) with a model, a few angles at a time,
+until nothing new turns up. It needs no phone and never looks at the app's code. It is
+free and open source, made by Mayuresh Raut.
+
+![How it works: public pages about the app are read by a model in rounds of searches from different angles; each journey it proposes comes with a quote; code opens each page and checks the quote; the result is a journey list in book.json. Code hosts and translation sites are never read.](https://raw.githubusercontent.com/msr2604/mobile-journey-finder/main/docs/images/how-it-works.svg)
+
+## Why
+
+Before you test an app (by hand, with scripts, or with an AI agent), you need to know
+what to test. "Save an article to read offline" is a journey; "tap the bookmark icon" is
+one step of it. A good list of journeys is the to-do list of any test plan, and the
+yardstick for "how much of what people do did we cover?".
+
+Writing that list by hand is slow, and a model asked straight out will make some up. So
+`journey-finder` makes the model show its work 🔍: every journey needs a page and the exact
+words on it, and plain code goes and looks.
+
+## Quick start 🚀
+
+You need Python 3.12+ and the [Claude Code](https://claude.com/claude-code) CLI, signed
+in to your Claude plan (`claude auth login`). No API key is used, ever.
+
+```bash
+# mobile-journey-core (shared types) is not on PyPI yet, so it comes from git first
+pip install "mobile-journey-core @ git+https://github.com/msr2604/mobile-journey-core"
+pip install "mobile-journey-finder @ git+https://github.com/msr2604/mobile-journey-finder"
+
+journey-finder examples/app.toml          # Wikipedia, on Android
+```
+
+It prints what each round found, then a short summary:
+
+```text
+journey-finder: research round 1: 14 new journeys (14 in the list)
+journey-finder: research round 2: 5 new journeys (19 in the list)
+...
+23 journeys found, saved in journeys/wikipedia/android/book.json
+quotes checked on their page: 41 found on the page, 3 NOT found on the page, 2 page could not be read
+backed by a quote found on its page: 22 of 23
+stopped after 5 rounds: no new journey for 131 s (rule: 120 s)
+still missing, roughly: 3 (an estimate of about 26 in all, from how often each was found; read it as a floor)
+read it: journey-finder show journeys/wikipedia/android
+```
+
+(The numbers above are an illustration; your run will differ.)
+
+More ways to run it:
+
+```bash
+journey-finder apps.toml --app wikipedia --platform ios   # one app of several, on iOS
+journey-finder examples/app.toml --out found/wiki         # choose the folder
+journey-finder examples/app.toml --rounds 2               # a quick, shallow look
+journey-finder examples/app.toml --json > list.json       # the list as JSON on stdout
+journey-finder show journeys/wikipedia/android            # read a list in plain words
+```
+
+⏹️ **Ctrl-C** stops after the round it is in, and keeps everything found so far (the list
+is saved after every change). Press it twice to stop at once; nothing is lost either way.
+Run it again on the same folder and it carries on from that list.
+
+## What goes in: `app.toml`
+
+One or more `[[app]]` tables, in the catalog format of
+[mobile-journey-core](https://github.com/msr2604/mobile-journey-core). This is
+[`examples/app.toml`](https://github.com/msr2604/mobile-journey-finder/blob/main/examples/app.toml):
+
+```toml
+[[app]]
+id = "wikipedia"                          # lower-case letters, digits and dashes
+name = "Wikipedia"                        # what the model searches for
+kind = "reference"
+account = "optional"                      # none, optional or required
+android_package = "org.wikipedia"         # at least one of these two
+ios_bundle = "org.wikimedia.wikipedia"
+android_repo = "wikimedia/apps-android-wikipedia"   # optional, and never read
+ios_repo = "wikimedia/wikipedia-ios"
+sites = ["wikipedia.org", "wikimedia.org", "mediawiki.org", "wikimediafoundation.org"]
+```
+
+Only `id`, `name` and one of `android_package` / `ios_bundle` are required. The same file
+works for the other mobile-journey tools.
+
+## What comes out: `book.json`
+
+The folder (`--out`, by default `journeys/APP/PLATFORM/`) holds:
+
+| File | What |
+|---|---|
+| `book.json` | the journey list, saved after every change |
+| `events.jsonl` | every change to it, in order: who added what, and why |
+| `research/` | every model reply as it came, and a copy of each page whose quote was checked |
+
+One journey from `book.json`, trimmed (fields left empty here are for tools that later
+walk the journey in the app):
+
+```json
+{
+ "app": "wikipedia",
+ "platform": "android",
+ "phase": "research done",
+ "journeys": [
+  {
+   "id": "save-an-article-to-read-offline",
+   "name": "Save an article to read offline",
+   "goal": "Keep an article on the phone to read later without a connection",
+   "entry_point": "the bookmark icon on an article",
+   "steps": ["Open an article", "Tap the bookmark icon", "Choose a reading list",
+             "Open \"Saved\" later to read it offline"],
+   "importance": 0.9,
+   "needs_account": false,
+   "conditions": [],
+   "evidence": [
+    {"note": "help page on reading lists",
+     "source": "https://example.org/help/reading-lists",
+     "quote": "Saved articles are available offline",
+     "checked": "found"}
+   ],
+   "seen_by": ["r1:everyday", "r1:first-party", "r2:newcomer"],
+   "origin": "research",
+   "status": "proposed"
+  }
+ ]
+}
+```
+
+- `evidence[].checked` is what code found on the page: `found`, `not_found`,
+  `unreachable` or `blocked`.
+- `seen_by` lists the searches that found the journey. A journey found by many is easy to
+  find; one found by a single search was nearly missed.
+- `conditions` says what the journey is only available under, when a source says so: a
+  region, an account type, a feature flag, hardware, a paid tier, a platform.
+
+## Use it from Python 🐍
+
+```python
+from pathlib import Path
+
+from journey_core.catalog import Platform, read_catalog
+from journey_finder import find_journeys
+
+app = read_catalog(Path("examples/app.toml"))[0]
+result = find_journeys(app, Platform.ANDROID, Path("found/wikipedia"), rounds=4)
+print(result.journeys, "journeys;", result.stopped)
+if result.estimate:
+    print(f"about {result.estimate.estimated:.0f} in all")
+```
+
+`find_journeys` takes your own model too (`llm=`, anything with the `journey_core.llm.LLM`
+shape) and your own page reader (`checker=`). For finer control, `Researcher` runs the
+rounds on a journey list you already hold.
+
+## How it stays honest ✅
+
+- **Every journey needs a quote.** A source is a page and the exact words on it that
+  support the journey. No words, no support.
+- **Code checks every quote, not the model.** It opens the page (public addresses only,
+  robots.txt respected, a size cap and timeouts), takes the text a reader actually sees
+  (not scripts, comments or hidden elements) and looks for the words. A quote of fewer
+  than three words never counts.
+- **A quote not found gets one fair chance.** After each round the model is shown the
+  page's own text nearest to it and may copy the right words or drop the citation. Code
+  looks the new words up again; only words that are on the page are kept.
+- **It never reads the app's code.** Code hosts, their mirrors, translation sites and APK
+  download sites are blocked from search and from page reads, so the list stays
+  independent of the code (and can be used to judge tools that do read it).
+- **It says how much it may have missed.** From how often each journey was found, it
+  estimates how many there are in all (the Chao1 estimate). Read it as a floor, not a
+  promise.
+- **A web page cannot wipe the list.** One reply may take at most two journeys off it, and
+  the tidy-up step only merges duplicates.
+- **"Found" means the words are on the page.** It does not mean the page is right, or that
+  the app still works that way. Names of buttons and screens are hints until someone walks
+  the journey in the app.
+
+## One research round, step by step
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant F as journey-finder
+    participant M as Model (Claude Code)
+    participant W as Public web
+    participant B as book.json
+    F->>M: a few searches at once, each from its own angle, with the list so far
+    M->>W: web search and page reads (code hosts blocked)
+    W-->>M: pages
+    M-->>F: changes to the list: add / update / remove, each with page + quote
+    F->>B: apply them (at most 2 removals per reply)
+    F->>W: open each cited page (code, not the model)
+    W-->>F: page text
+    F->>B: mark each quote found / not found / unreachable / blocked
+    F->>M: quotes not found, with the page's nearest text
+    M-->>F: the right words, or drop the citation
+    F->>B: keep only words that are really on the page
+    F->>M: tidy up: merge duplicates
+    F->>B: merged
+    Note over F: stop when a round brings nothing new for 2 minutes
+```
+
+## Good to know
+
+- 🐢 A full run takes a while (each round is several model calls with web search) and
+  uses your Claude plan. Use `--rounds 2` for a quick look.
+- It uses the standard library only, plus
+  [mobile-journey-core](https://github.com/msr2604/mobile-journey-core) for the shared
+  journey list, catalog and model interface.
+- The model runs boxed in: no tools but web search and fetch, none of your Claude settings,
+  hooks or memory, and no API keys in its environment.
+- Inside the package: [`src/journey_finder/README.md`](https://github.com/msr2604/mobile-journey-finder/blob/main/src/journey_finder/README.md).
+
+## Similar tools
+
+Others turn app reviews into features or user stories, or turn a written task into a test
+script. `journey-finder` sits before those: it finds the tasks, from the maker's own pages
+first, and checks its sources. See
+[docs/SIMILAR.md](https://github.com/msr2604/mobile-journey-finder/blob/main/docs/SIMILAR.md)
+for a short comparison.
+
+## How to cite
+
+If you use journey-finder in your work, please cite it: GitHub's **Cite this repository**
+button reads [CITATION.cff](https://github.com/msr2604/mobile-journey-finder/blob/main/CITATION.cff).
+
+## License
+
+Apache-2.0. See [LICENSE](https://github.com/msr2604/mobile-journey-finder/blob/main/LICENSE)
+and [NOTICE](https://github.com/msr2604/mobile-journey-finder/blob/main/NOTICE). App names
+are the trademarks of their owners; this project is not affiliated with them.

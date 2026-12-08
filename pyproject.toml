@@ -1,0 +1,75 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mobile-journey-finder"
+dynamic = ["version"]
+description = "Finds a mobile app's user journeys from public pages (help centre, store listing, release notes) with a model, each backed by a quote."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]     # the credit travels with every copy
+authors = [{ name = "Mayuresh Raut" }]
+maintainers = [{ name = "Mayuresh Raut" }]
+requires-python = ">=3.12"
+keywords = ["mobile", "android", "ios", "user journeys", "llm", "testing", "accessibility"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Testing",
+    "Topic :: Software Development :: Quality Assurance",
+]
+# not on PyPI yet: install it first from git (see CONTRIBUTING.md)
+dependencies = ["mobile-journey-core>=0.1.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
+
+[project.urls]
+Homepage = "https://github.com/msr2604/mobile-journey-finder"
+Source = "https://github.com/msr2604/mobile-journey-finder"
+Issues = "https://github.com/msr2604/mobile-journey-finder/issues"
+Changelog = "https://github.com/msr2604/mobile-journey-finder/blob/main/CHANGELOG.md"
+
+[project.scripts]
+journey-finder = "journey_finder.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+journey_finder = ["py.typed"]
+
+[tool.setuptools.dynamic]
+version = { attr = "journey_finder.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+addopts = "-q --strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PT", "RUF", "PL", "S"]
+ignore = [
+    "PLR2004",  # small literal numbers are clearer inline in parsers and tests
+    "PLR0913",  # a few constructors take many collaborators on purpose
+    "PLR0917",
+    "PLR0911",  # guard and dispatch functions return early, one rule per return
+    "PLR0912",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S108", "PLR0915"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src"]

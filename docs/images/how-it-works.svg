@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 300" width="900" height="300" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" role="img" aria-labelledby="t d">
+  <title id="t">How journey-finder works</title>
+  <desc id="d">Public pages about an app (store listing, help centre, release notes, reviews) are read by a model in rounds of searches, each round from a few different angles. Every journey the model proposes comes with a page and a quote. Code, not the model, opens each page and looks for the quote: found, not found, unreachable or blocked. The result is a journey list in book.json, each journey with its goal, steps and checked quotes. Code hosts and translation sites are never read.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#4a5361"/>
+    </marker>
+    <style>
+      .box{fill:#fff;stroke:#9aa3b0;stroke-width:1.2}
+      .stage{fill:#eef3fc;stroke:#4f7bd1;stroke-width:1.4}
+      .check{fill:#fff7e8;stroke:#c98a1b;stroke-width:1.4}
+      .out{fill:#eef8f0;stroke:#3f9256;stroke-width:1.4}
+      .no{fill:#fbeeee;stroke:#c04a4a;stroke-width:1.2;stroke-dasharray:4 3}
+      .line{stroke:#4a5361;stroke-width:1.4;fill:none}
+      .loop{stroke:#4f7bd1;stroke-width:1.4;fill:none;stroke-dasharray:5 4}
+      text{fill:#14181f}
+      .b{font-weight:600}
+      .s{fill:#515a69;font-size:12px}
+    </style>
+  </defs>
+  <rect width="900" height="300" fill="#ffffff"/>
+
+  <!-- 1. public pages -->
+  <rect class="box" x="20" y="60" width="160" height="150" rx="8"/>
+  <text x="100" y="88" text-anchor="middle" class="b">Public pages</text>
+  <text x="100" y="114" text-anchor="middle" class="s">store listing</text>
+  <text x="100" y="132" text-anchor="middle" class="s">help centre, FAQ</text>
+  <text x="100" y="150" text-anchor="middle" class="s">release notes</text>
+  <text x="100" y="168" text-anchor="middle" class="s">reviews, forums</text>
+  <rect class="no" x="20" y="232" width="160" height="46" rx="6"/>
+  <text x="100" y="252" text-anchor="middle" class="s">never: code hosts,</text>
+  <text x="100" y="268" text-anchor="middle" class="s">translations, APK sites</text>
+
+  <path class="line" d="M180 135H222" marker-end="url(#a)"/>
+
+  <!-- 2. model rounds -->
+  <rect class="stage" x="225" y="40" width="200" height="190" rx="8"/>
+  <text x="325" y="66" text-anchor="middle" class="b">1. Model rounds</text>
+  <rect class="box" x="245" y="80" width="160" height="34" rx="6"/>
+  <text x="325" y="102" text-anchor="middle" class="s">"everyday use" search</text>
+  <rect class="box" x="245" y="120" width="160" height="34" rx="6"/>
+  <text x="325" y="142" text-anchor="middle" class="s">"first-party pages" search</text>
+  <rect class="box" x="245" y="160" width="160" height="34" rx="6"/>
+  <text x="325" y="182" text-anchor="middle" class="s">"what users say" search</text>
+  <text x="325" y="216" text-anchor="middle" class="s">a few angles at once</text>
+
+  <path class="line" d="M425 135H467" marker-end="url(#a)"/>
+
+  <!-- 3. checked quotes -->
+  <rect class="check" x="470" y="60" width="190" height="150" rx="8"/>
+  <text x="565" y="88" text-anchor="middle" class="b">2. Quotes checked</text>
+  <text x="565" y="114" text-anchor="middle" class="s">code opens each page</text>
+  <text x="565" y="132" text-anchor="middle" class="s">and looks for the words</text>
+  <text x="565" y="160" text-anchor="middle" class="s">found · not found</text>
+  <text x="565" y="178" text-anchor="middle" class="s">unreachable · blocked</text>
+
+  <path class="line" d="M660 135H702" marker-end="url(#a)"/>
+
+  <!-- 4. journey list -->
+  <rect class="out" x="705" y="60" width="175" height="150" rx="8"/>
+  <text x="792" y="88" text-anchor="middle" class="b">Journey list</text>
+  <text x="792" y="114" text-anchor="middle" class="s">book.json</text>
+  <text x="792" y="140" text-anchor="middle" class="s">goal, steps, conditions</text>
+  <text x="792" y="158" text-anchor="middle" class="s">quotes and verdicts</text>
+  <text x="792" y="176" text-anchor="middle" class="s">"about M in all"</text>
+
+  <!-- loop back: the next round sees the list -->
+  <path class="loop" d="M792 60V27H325V37" marker-end="url(#a)"/>
+  <text x="560" y="18" text-anchor="middle" class="s">the next round sees the list; it stops when nothing new turns up</text>
+</svg>

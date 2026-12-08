@@ -1,0 +1,89 @@
+# Publishes the package to PyPI when a GitHub release is published.
+#
+# No password or token is stored: PyPI trusts this workflow in this repository ("trusted
+# publishing"). A maintainer sets that up once on PyPI; the values are
+# in CONTRIBUTING.md (workflow `release.yml`, environment `pypi`).
+#
+# What is published cannot be taken back or replaced on PyPI, so the released commit is
+# checked here first (lint, types, tests), whatever CI said about it, and the action that
+# publishes is named by the exact commit of its release, not by a branch that moves.
+name: release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install
+        # mobile-journey-core is not on PyPI yet, so it comes from its repository first
+        run: |
+          python -m pip install "mobile-journey-core @ git+https://github.com/msr2604/mobile-journey-core"
+          python -m pip install -e ".[dev]"
+      - name: Lint
+        run: ruff check src tests
+      - name: Types
+        run: mypy
+      - name: Tests
+        run: pytest
+
+  build:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: The tag is the package's version
+        run: |
+          version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/journey_finder/__init__.py)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::the release tag is $GITHUB_REF_NAME but the package says v$version"
+            exit 1
+          fi
+      # the build tools are pinned, so what is published does not change with the day's uploads
+      - name: Build
+        env:
+          PIP_CONSTRAINT: ${{ runner.temp }}/build-constraints.txt
+        run: |
+          echo "setuptools==80.9.0" > "$PIP_CONSTRAINT"
+          python -m pip install "build==1.2.2.post1"
+          python -m build
+      - name: The built package runs on its own
+        run: |
+          python -m venv /tmp/built
+          /tmp/built/bin/pip install --quiet "mobile-journey-core @ git+https://github.com/msr2604/mobile-journey-core" dist/*.whl
+          cd /tmp && /tmp/built/bin/journey-finder --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write           # what trusted publishing needs; nothing else
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      # v1.14.3, by its commit: a tag or a branch can be moved, a commit cannot
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086

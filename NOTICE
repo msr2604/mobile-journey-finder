@@ -1,0 +1,20 @@
+mobile-journey-finder (the `journey-finder` command; Python package: mobile-journey-finder)
+Copyright 2026 Mayuresh Raut
+
+mobile-journey-finder was created by Mayuresh Raut.
+Original source: https://github.com/msr2604/mobile-journey-finder
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Under section 4(d) of that license, any redistribution of this work or of a work derived
+from it must carry a readable copy of the attribution notices in this NOTICE file. Please
+keep this file, and the credit above, in copies, forks and derived products.
+
+If you use mobile-journey-finder in your work or in a product, please cite it as described
+in CITATION.cff ("Cite this repository" on GitHub).
+
+It began as the research part of mobile-journeys
+(https://github.com/msr2604/mobile-journeys), by the same author.
+
+App names are the trademarks of their owners. mobile-journey-finder is not affiliated with
+or endorsed by the makers of the apps it looks up.

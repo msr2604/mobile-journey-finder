@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you use mobile-journey-finder, please cite it as below."
+title: "mobile-journey-finder: a mobile app's user journeys, found in public pages and backed by checked quotes"
+type: software
+authors:
+  - family-names: Raut
+    given-names: Mayuresh
+    orcid: "https://orcid.org/0009-0009-4209-4029"
+    website: "https://github.com/msr2604"
+version: 0.1.0
+date-released: 2026-12-08
+license: Apache-2.0
+repository-code: "https://github.com/msr2604/mobile-journey-finder"
+abstract: >-
+  mobile-journey-finder finds what people do with a mobile app (its user journeys) from
+  public pages only: the store listing, help centre, release notes and reviews. A model
+  searches in rounds from several angles; every journey must cite a page and the exact
+  words on it, and code opens each page to check the quote. It never reads the app's
+  code, needs no device, and estimates how many journeys may still be missing.
+keywords:
+  - mobile apps
+  - user journeys
+  - test planning
+  - large language models
+  - source verification
+  - Android
+  - iOS

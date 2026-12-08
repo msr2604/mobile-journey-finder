@@ -1,0 +1,14 @@
+# One app for journey-finder, in the [[app]] format of journey_core.catalog.
+# Add more [[app]] tables to keep several apps in one file; pick one with --app ID.
+
+[[app]]
+id = "wikipedia"                          # lower-case letters, digits and dashes
+name = "Wikipedia"                        # what the model searches for
+kind = "reference"
+account = "optional"                      # none, optional or required
+android_package = "org.wikipedia"         # at least one of these two
+ios_bundle = "org.wikimedia.wikipedia"
+# optional: where the code lives. The finder never reads it (code hosts are blocked)
+android_repo = "wikimedia/apps-android-wikipedia"
+ios_repo = "wikimedia/wikipedia-ios"
+sites = ["wikipedia.org", "wikimedia.org", "mediawiki.org", "wikimediafoundation.org"]
