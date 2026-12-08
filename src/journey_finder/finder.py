@@ -21,7 +21,7 @@ from journey_core.workspace import AppSpace
 from journey_finder.researcher import MAX_ROUNDS, Researcher, ResearchResult
 from journey_finder.sources import SourceChecker
 
-MODEL = "opus"               # a Claude Code model name or alias
+MODEL = "claude-opus-5-5"    # a Claude Code model name or alias
 EFFORT = "high"              # few calls, and each one needs judgement
 QUIET_SECONDS = 120.0        # stop after this long with no new journey (and a whole round)
 PARALLEL = 4                 # probes in one round
