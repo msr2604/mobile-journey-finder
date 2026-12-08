@@ -27,9 +27,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install
-        # mobile-journey-core is not on PyPI yet, so it comes from its repository first
         run: |
-          python -m pip install "mobile-journey-core @ git+https://github.com/msr2604/mobile-journey-core"
           python -m pip install -e ".[dev]"
       - name: Lint
         run: ruff check src tests
@@ -66,7 +64,7 @@ jobs:
       - name: The built package runs on its own
         run: |
           python -m venv /tmp/built
-          /tmp/built/bin/pip install --quiet "mobile-journey-core @ git+https://github.com/msr2604/mobile-journey-core" dist/*.whl
+          /tmp/built/bin/pip install --quiet dist/*.whl
           cd /tmp && /tmp/built/bin/journey-finder --version
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:

@@ -4,19 +4,18 @@ Thanks for helping! 🙌
 
 ## Setup
 
-mobile-journey-core (the shared journey list, catalog and model interface) is not on
-PyPI yet. With a copy of it beside this folder:
+mobile-journey-core (the shared journey list, catalog and model interface) comes from
+PyPI. To work on both at once, keep a copy of it beside this folder:
 
 ```bash
 make setup        # a virtual environment with both packages and the dev tools
 make check        # lint (ruff), types (mypy --strict), tests (pytest)
 ```
 
-Without a local copy, install it from git first:
+Without a local copy:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install "mobile-journey-core @ git+https://github.com/msr2604/mobile-journey-core"
 .venv/bin/pip install -e ".[dev]"
 ```
 

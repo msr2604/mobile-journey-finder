@@ -31,9 +31,7 @@ You need Python 3.12+ and the [Claude Code](https://claude.com/claude-code) CLI,
 in to your Claude plan (`claude auth login`). No API key is used, ever.
 
 ```bash
-# mobile-journey-core (shared types) is not on PyPI yet, so it comes from git first
-pip install "mobile-journey-core @ git+https://github.com/msr2604/mobile-journey-core"
-pip install "mobile-journey-finder @ git+https://github.com/msr2604/mobile-journey-finder"
+pip install mobile-journey-finder
 
 journey-finder examples/app.toml          # Wikipedia, on Android
 ```

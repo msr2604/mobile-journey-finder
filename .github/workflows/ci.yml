@@ -22,9 +22,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        # mobile-journey-core is not on PyPI yet, so it comes from its repository first
         run: |
-          python -m pip install "mobile-journey-core @ git+https://github.com/msr2604/mobile-journey-core"
           python -m pip install -e ".[dev]"
       - name: Lint
         run: ruff check src tests
@@ -39,5 +37,5 @@ jobs:
           python -m build
           # the tests above ran on the source tree: see that the built package runs too
           python -m venv /tmp/built
-          /tmp/built/bin/pip install --quiet "mobile-journey-core @ git+https://github.com/msr2604/mobile-journey-core" dist/*.whl
+          /tmp/built/bin/pip install --quiet dist/*.whl
           cd /tmp && /tmp/built/bin/journey-finder --version
