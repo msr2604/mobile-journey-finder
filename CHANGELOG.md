@@ -26,6 +26,8 @@ Fixes from a review.
 - Docs: the "how many are missing" estimate is a rough guide, not a floor; the README
   says what a loose quote match allows. `make setup` installs mobile-journey-core from
   PyPI; the core pin is `>=0.1,<0.2`. CI also runs on Python 3.15.
+- The blocked hosts sent with each search list each host once, also when the app's own
+  source host (github.com for an `owner/name` repository) is already on the list.
 
 ## 0.1.0 (2026-12-08)
 
