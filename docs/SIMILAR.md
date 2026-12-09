@@ -22,8 +22,9 @@ journey that has none yet. That makes the weak ones easy to spot and re-check.
 ## Ideas for later
 
 - **Altered quotes.** Quotes are matched loosely so that a page's reflowed text still
-  counts. A loose match could accept a quote with one word changed, such as a "not"
-  added or dropped. A stricter check on negations and numbers would catch that.
+  counts. A loose match now keeps the page's negations and numbers and must come from
+  one place on the page, but one other changed word can still pass. Comparing the
+  changed words' meaning would catch more.
 - **Review mining as its own step.** Many reviews name tasks the help pages do not. A
   separate pass over store reviews, kept apart in `seen_by`, would show which journeys
   come only from users.

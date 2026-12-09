@@ -5,8 +5,11 @@ angle (a lens) with web search and fetch; every probe sees the list so far and r
 its changes, which land in the book the moment the probe finishes (so the live views move
 while research is still going). After a round, one tidy-up call merges duplicates.
 
-It stops by the shared quiet rule (journey_core.stopping): two minutes without a new journey and
-a whole round finished since. `MAX_ROUNDS` is a safety valve, not a target.
+It stops when QUIET_ROUNDS answered rounds in a row added nothing *and* the shared quiet rule
+(journey_core.stopping) holds: two minutes without a new journey. A round with web search
+takes minutes, longer than that window, so the window alone would stop at the first empty
+round, and one unlucky reply would end research. `MAX_ROUNDS` (answered rounds) is a
+safety valve, not a target; a round nobody answered does not count towards it.
 
 Two things make the list checkable rather than merely plausible:
 
@@ -41,7 +44,8 @@ from journey_finder.sources import SourceChecker, nearest_passage, quote_on_page
 
 log = logging.getLogger(__name__)
 
-MAX_ROUNDS = 12
+MAX_ROUNDS = 12                  # answered rounds
+QUIET_ROUNDS = 2                 # answered rounds in a row with nothing new before stopping
 MAX_FAILED_ROUNDS = 2            # rounds in a row with no answer at all before giving up
 MAX_REPAIRS = 12                 # quotes not found that one repair call may show the model
 MAX_TAKEN_OUT = 2                # journeys one probe's reply may take off the list
@@ -52,13 +56,21 @@ _ROUND = re.compile(r"^r(\d+):")
 _RAW = re.compile(r"^round-(\d+)-")
 
 
+# why research ended, for a program to read (`stopped` says it in words)
+DONE = "done"              # nothing new turned up, or the round limit was reached
+ASKED = "asked"            # a person asked it to stop (`should_stop`)
+PAUSED = "paused"          # the Claude plan's limit was reached: run it again later
+NO_ANSWER = "no-answer"    # the model never answered (network, or Claude Code failing)
+
+
 @dataclass(frozen=True, slots=True)
 class ResearchResult:
-    rounds: int
+    rounds: int                            # rounds the model answered
     probes: int
     journeys: int
     stopped: str
     estimate: Estimate | None = None       # how many journeys there may be in all
+    ended: str = DONE                      # DONE, ASKED, PAUSED or NO_ANSWER
 
 
 class Researcher:
@@ -78,16 +90,16 @@ class Researcher:
     def run(self, app: App, platform: Platform) -> ResearchResult:
         plan = rounds(self._parallel)
         probes = 0
-        stopped = f"round limit reached ({self._max_rounds})"
-        number = batch = failed = ran = 0
+        stopped, ended = f"round limit reached ({self._max_rounds})", DONE
+        number = batch = failed = ran = empty = 0
         # round numbers go on from earlier research of this app, so a sighting ("r3:help")
         # and a kept reply file name always stand for one search
         before = self._rounds_so_far()
-        for number in range(1, self._max_rounds + 1):
+        while ran < self._max_rounds:
+            number += 1
             if self._should_stop():       # asked before this round began: none is started
-                stopped = "stopped by a person"
+                stopped, ended = "stopped by a person", ASKED
                 break
-            ran = number
             lenses = plan[batch] if batch < len(plan) else (GAP,)
             self._book.set_phase("research", f"round {before + number}: " +
                                  ", ".join(lens.key for lens in lenses), ACTOR)
@@ -95,7 +107,7 @@ class Researcher:
             try:
                 added, answered = self._round(app, platform, before + number, lenses)
             except PlanLimitError as err:
-                stopped = f"paused: {err}"
+                stopped, ended = f"paused: {err}", PAUSED
                 break
             if not answered:
                 # no probe answered (the model or the network failed): that says nothing
@@ -104,9 +116,11 @@ class Researcher:
                 failed += 1
                 if failed >= MAX_FAILED_ROUNDS:
                     stopped = f"no answer from the model in {failed} rounds in a row"
+                    ended = NO_ANSWER
                     break
                 continue
-            batch, failed = batch + 1, 0
+            ran, batch, failed = ran + 1, batch + 1, 0
+            empty = 0 if added else empty + 1
             probes += len(lenses)
             self._quiet.attempt_finished(added)
             log.info("research round %d: %d new journeys (%d in the list)",
@@ -119,18 +133,19 @@ class Researcher:
             if added:
                 self._consolidate(app, platform, before + number)
             if self._should_stop():
-                stopped = "stopped by a person"
+                stopped, ended = "stopped by a person", ASKED
                 break
-            if self._quiet.should_stop():
-                stopped = (f"no new journey for {self._quiet.quiet_for:.0f} s "
-                           f"(rule: {self._quiet.seconds:.0f} s)")
+            if empty >= QUIET_ROUNDS and self._quiet.should_stop():
+                stopped = (f"no new journey in {empty} rounds in a row "
+                           f"({self._quiet.quiet_for:.0f} s; rule: {QUIET_ROUNDS} rounds "
+                           f"and {self._quiet.seconds:.0f} s)")
                 break
         estimate = self.estimate()
         if estimate is not None:
             stopped += (f"; found {estimate.found} of an estimated "
                         f"{estimate.estimated:.0f} journeys")
         self._book.set_phase("research done", stopped, ACTOR)
-        return ResearchResult(ran, probes, len(self._book.journeys), stopped, estimate)
+        return ResearchResult(ran, probes, len(self._book.journeys), stopped, estimate, ended)
 
     def _rounds_so_far(self) -> int:
         """The highest round number earlier research used: in the book's sightings, or in
@@ -230,9 +245,11 @@ class Researcher:
         texts: list[str] = []
         for journey in self._book.journeys:
             for e in journey.evidence:
+                if (e.checked is not Checked.NOT_FOUND or len(todo) >= MAX_REPAIRS
+                        or (e.source, e.quote) in self._offered):
+                    continue
                 text = checker.page(e.source)
-                if (e.checked is not Checked.NOT_FOUND or text is None
-                        or (e.source, e.quote) in self._offered or len(todo) >= MAX_REPAIRS):
+                if text is None:
                     continue
                 self._offered.add((e.source, e.quote))
                 todo.append(prompts.Misquote(journey.id, journey.name, e.source, e.quote,

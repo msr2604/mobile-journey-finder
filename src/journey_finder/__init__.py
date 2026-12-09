@@ -6,7 +6,7 @@ journey_core.catalog, journey_core.llm and journey_core.stopping. Needs no phone
 reads the app's source.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 from journey_finder.finder import find_journeys
 from journey_finder.researcher import Researcher, ResearchResult

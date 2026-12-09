@@ -5,21 +5,17 @@ Thanks for helping! 🙌
 ## Setup
 
 mobile-journey-core (the shared journey list, catalog and model interface) comes from
-PyPI. To work on both at once, keep a copy of it beside this folder:
+PyPI:
 
 ```bash
-make setup        # a virtual environment with both packages and the dev tools
+make setup        # a virtual environment with the package and the dev tools
 make check        # lint (ruff), types (mypy --strict), tests (pytest)
 ```
 
-Without a local copy:
+To work on both at once, keep a copy of mobile-journey-core beside this folder and run
+`make setup CORE="-e ../mobile-journey-core"`.
 
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
-```
-
-`make check` is exactly what CI runs, on Python 3.12, 3.13 and 3.14. A change is ready
+`make check` is exactly what CI runs, on Python 3.12, 3.13, 3.14 and 3.15. A change is ready
 when it passes. The package uses the standard library and mobile-journey-core only; keep
 it that way.
 

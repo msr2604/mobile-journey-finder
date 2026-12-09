@@ -7,7 +7,9 @@ The check answers one narrow question per cited page: does it load, and is the q
 - found:       the page loads and the quote (three words or more) is in the text a reader
                sees: not in a comment, a script, a template or an element the page hides
 - not_found:   the page loads; the quote is not there (or is too short, or none was given)
-- unreachable: the page could not be read (down, too slow, not a web page, robots.txt)
+- unreachable: the page could not be read (down, too slow, not a web page, robots.txt),
+               or it had almost no text (a page built by JavaScript): not knowing what
+               it says is not the same as the quote missing from it
 - blocked:     the page is on a host research never reads (code hosts, app download
                sites, the app's own source hosts) or is a copy of a page there, so it was
                not opened
@@ -19,12 +21,17 @@ It is deliberately conservative about where it goes: http(s) only, public hosts 
 local, private or carrier-shared addresses), robots.txt respected, a size cap, a timeout
 for each wait and one for the page as a whole. Redirects are followed by hand, a few at
 most, and every hop is held to the same rules, robots.txt included, before anything is
-sent to it: a public page that redirects to a private address is never asked for. Pages
-are fetched once and their text kept for audit.
+sent to it: a public page that redirects to a private address is never asked for. A host
+is looked up once, and the connection goes to the address that was checked, so a name
+that answers "public" to the check and "private" a moment later reaches nothing private.
+(So proxies set in the environment are not used.) Pages are fetched once and their text
+kept for audit.
 """
 
+import bisect
 import hashlib
 import html
+import http.client
 import importlib
 import importlib.util
 import ipaddress
@@ -61,8 +68,17 @@ HIDDEN = ("script", "style", "noscript", "template")
 VOID = frozenset(("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
                   "param", "source", "track", "wbr"))
 MIN_QUOTE_WORDS = 3         # a shorter quote is never "found": two words are on any page
+MIN_QUOTE_CHARS = 8         # the same for Chinese and Japanese, counted in characters
+MIN_PAGE_WORDS = 12         # a page with less text was not really read (built by a script)
 SHINGLE = 4                 # words per piece when a quote is matched loosely
 LOOSE_SHARE = 0.8           # share of a quote's pieces that must be on the page
+LOOSE_SLACK = 3             # words a loose match may gain or lose on the way
+MAX_SPOTS = 100             # places on one page a run of four words is looked at
+MAX_TAG = 8192              # characters of one tag read with quotes in mind
+# words that turn a sentence around: a loose match must keep every one of them (and
+# every number) as the page has them. "t" is what is left of "n't" ("isn't")
+NEGATIONS = frozenset(("not", "no", "never", "nor", "none", "nothing", "nobody", "neither",
+                       "cannot", "without", "t"))
 PASSAGE_CHARS = 600         # most page text shown back for a quote that was not found
 PASSAGE_CONTEXT = 15        # words of context either side of the closest match
 ACTOR = "source-check"
@@ -75,26 +91,63 @@ _HIDDEN_ATTR = re.compile(r"\shidden(?=[\s=/>])")
 _HIDDEN_STYLE = re.compile(r"\sstyle\s*=\s*[\"'][^\"']*(?:display\s*:\s*none|"
                            r"visibility\s*:\s*hidden)")
 _NOT_WORD = re.compile(r"[^\w]+")
+# scripts written without spaces between words: each character counts as a word
+_NO_SPACES = re.compile(r"([\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff])")
+_TAG_END = re.compile(r"""(?:[^"'>]|"[^"]*"|'[^']*')*>""")
 _WORD = re.compile(r"\w+")
 _robots: dict[str, RobotFileParser] = {}
+_robots_lock = threading.Lock()
+_robots_reading: dict[str, threading.Lock] = {}     # one read of a site's robots.txt at a time
 NOTHING_ALLOWED = ["User-agent: *", "Disallow: /"]
 
 
 def quote_on_page(quote: str, text: str) -> bool:
     """The quote is on the page: its words in order, as whole words (ignoring case, spacing
-    and punctuation), or with most of its word runs present (pages reflow, add links and
-    smart quotes). A quote of one or two words is on almost any page, so it is never
-    counted as found."""
+    and punctuation), or loosely: most of its runs of four words in one place on the page
+    (pages reflow, add links and smart quotes), with the same "not"s and numbers as the
+    page has there, so a quote that adds or drops a "not", or stitches two places
+    together, is not found. A quote of one or two words is on almost any page, so it is
+    never counted as found."""
     want, have = _words(quote), _words(text)
-    if len(want) < MIN_QUOTE_WORDS:
+    if len(want) < MIN_QUOTE_WORDS or (_NO_SPACES.search(quote)
+                                       and len(want) < MIN_QUOTE_CHARS):
         return False
     if f" {' '.join(want)} " in f" {' '.join(have)} ":      # "log in" is not in "blog in"
         return True
     if len(want) < SHINGLE:
         return False
-    page = {tuple(have[i:i + SHINGLE]) for i in range(len(have) - SHINGLE + 1)}
-    pieces = [tuple(want[i:i + SHINGLE]) for i in range(len(want) - SHINGLE + 1)]
-    return sum(1 for p in pieces if p in page) >= LOOSE_SHARE * len(pieces)
+    return _loosely_on_page(want, have)
+
+
+def _loosely_on_page(want: list[str], have: list[str]) -> bool:
+    where: dict[tuple[str, ...], list[int]] = {}
+    for i in range(len(have) - SHINGLE + 1):
+        where.setdefault(tuple(have[i:i + SHINGLE]), []).append(i)
+    pieces = [tuple(want[k:k + SHINGLE]) for k in range(len(want) - SHINGLE + 1)]
+    # each piece found at page position p sits at offset p - k from the quote's start;
+    # a quote in one place has its pieces at nearly one offset
+    hits = sorted((p - k, k, p) for k, piece in enumerate(pieces)
+                  for p in where.get(piece, ())[:MAX_SPOTS])
+    offsets = [h[0] for h in hits]
+    need = LOOSE_SHARE * len(pieces)
+    for offset in sorted(set(offsets)):
+        lo = bisect.bisect_left(offsets, offset - LOOSE_SLACK)
+        hi = bisect.bisect_right(offsets, offset + LOOSE_SLACK)
+        near = {k for _, k, _ in hits[lo:hi]}
+        if len(near) < need:
+            continue
+        # the stretch of page the whole quote sits on, its unmatched ends included
+        first = max(0, offsets[lo])
+        last = offsets[hi - 1] + len(want)
+        if _turning(want) == _turning(have[first:last]):    # no "not" added or lost
+            return True
+    return False
+
+
+def _turning(words: list[str]) -> tuple[int, list[str]]:
+    """How many words turn the sentence around ("no" may be "without" on the page), and
+    the numbers, in order."""
+    return sum(w in NEGATIONS for w in words), [w for w in words if w.isdigit()]
 
 
 def nearest_passage(quote: str, text: str, limit: int = PASSAGE_CHARS) -> str:
@@ -145,13 +198,16 @@ def page_text(markup: str) -> str:
             out.append(" ")
             i = end + 3
             continue
-        end = markup.find(">", start + 1)
+        name = _TAG_NAME.match(lower, start + 1)
+        whole = (_TAG_END.match(markup, start + 1, min(n, start + 1 + MAX_TAG))
+                 if name is not None else None)
+        # a ">" inside a quoted attribute value (`title="a>b"`) does not end the tag
+        end = whole.end() - 1 if whole is not None else markup.find(">", start + 1)
         if end < 0:                          # a "<" that opens no tag: the rest is text
             out.append(markup[start:])
             break
         out.append(" ")
         i = end + 1
-        name = _TAG_NAME.match(lower, start + 1)
         if name is None:
             continue
         if name.group() in HIDDEN:
@@ -187,7 +243,7 @@ def _after_element(lower: str, name: str, start: int) -> int:
 
 
 def _words(text: str) -> list[str]:
-    return [w for w in _NOT_WORD.split(text.lower()) if w]
+    return [w for w in _NOT_WORD.split(_NO_SPACES.sub(r" \1 ", text.lower())) if w]
 
 
 class SourceChecker:
@@ -232,7 +288,11 @@ class SourceChecker:
             return Checked.BLOCKED
         if text is None:
             return Checked.UNREACHABLE
-        return Checked.FOUND if quote_on_page(quote, text) else Checked.NOT_FOUND
+        if quote_on_page(quote, text):
+            return Checked.FOUND
+        # a page with almost no text (one a script builds) was not really read: what it
+        # says is not known, which is not the same as the quote missing from it
+        return Checked.NOT_FOUND if len(_words(text)) >= MIN_PAGE_WORDS else Checked.UNREACHABLE
 
     def _load(self, url: str) -> str | None:
         """The page's text: from the kept copy, else read now, within PAGE_SECONDS in all.
@@ -303,11 +363,18 @@ def _written(host: str) -> re.Pattern[str]:
 
 def is_public_host(host: str) -> bool:
     """True when every address `host` resolves to is on the public internet."""
+    return public_address(host) is not None
+
+
+def public_address(host: str) -> str | None:
+    """One address of `host` to connect to, looked up once: None unless every address
+    it resolves to is on the public internet."""
     try:
-        infos = socket.getaddrinfo(host, None)
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
     except OSError:
-        return False
-    return bool(infos) and all(_public(str(info[4][0])) for info in infos)
+        return None
+    found = [str(info[4][0]) for info in infos]
+    return found[0] if found and all(_public(a) for a in found) else None
 
 
 def _public(text: str) -> bool:
@@ -342,35 +409,76 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-@cache
-def _opener() -> urllib.request.OpenerDirector:
-    return urllib.request.build_opener(_NoRedirect,
-                                       urllib.request.HTTPSHandler(context=_tls()))
+def _pin(kind: type[http.client.HTTPConnection], address: str
+         ) -> Callable[..., http.client.HTTPConnection]:
+    """Connections of `kind` that go to `address`, whatever their host name says (the
+    name is still sent, and still checked against the certificate)."""
+    def connection(host: str, **more: object) -> http.client.HTTPConnection:
+        made = kind(host, **more)  # type: ignore[arg-type]
+
+        def to_address(where: tuple[str, int], *rest: object) -> socket.socket:
+            return socket.create_connection((address, where[1]), *rest)  # type: ignore[arg-type]
+
+        made._create_connection = to_address  # type: ignore[attr-defined]
+        return made
+    return connection
 
 
-def _may_read(url: str) -> bool:
+class _PinnedHTTP(urllib.request.HTTPHandler):
+    def __init__(self, address: str) -> None:
+        super().__init__()
+        self._address = address
+
+    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_pin(http.client.HTTPConnection, self._address), req)
+
+
+class _PinnedHTTPS(urllib.request.HTTPSHandler):
+    def __init__(self, address: str) -> None:
+        super().__init__(context=_tls())
+        self._address = address
+
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_pin(http.client.HTTPSConnection, self._address), req,
+                            context=self._context)  # type: ignore[attr-defined]
+
+
+def _opener(address: str) -> urllib.request.OpenerDirector:
+    """An opener that connects only to `address` and uses no proxy."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect,
+                                       _PinnedHTTP(address), _PinnedHTTPS(address))
+
+
+def _address_to_read(url: str) -> str | None:
+    """The checked address to connect to for `url`, or None when it must not be read."""
     parts = urlsplit(url)
     # a redirect to a code host is not followed either
-    return (parts.scheme in ("http", "https") and bool(parts.hostname)
-            and not on_host(url, BLOCKED_DOMAINS) and is_public_host(parts.hostname or ""))
+    if (parts.scheme not in ("http", "https") or not parts.hostname
+            or on_host(url, BLOCKED_DOMAINS)):
+        return None
+    return public_address(parts.hostname)
 
 
-def _open(url: str, send: Callable[[urllib.request.Request], "urllib.request._UrlopenRet"]
-          | None = None, robots: Callable[[str], bool] | None = None,
+Send = Callable[[urllib.request.Request, str], "urllib.request._UrlopenRet"]
+
+
+def _open(url: str, send: Send | None = None, robots: Callable[[str], bool] | None = None,
           ) -> "urllib.request._UrlopenRet":
     """Open `url`, following at most MAX_HOPS redirects. Every address, the first and each
     one a redirect names, must be a public web address, and one `robots` allows (when
-    given), before a request goes to it."""
-    send = send or (lambda request: _opener().open(request, timeout=TIMEOUT_S))
+    given), before a request goes to it; `send` connects to the address that was checked."""
+    send = send or (lambda request, address: _opener(address).open(request,
+                                                                   timeout=TIMEOUT_S))
     for _ in range(MAX_HOPS + 1):
-        if not _may_read(url):
+        address = _address_to_read(url)
+        if address is None:
             raise ValueError("not a public web address")
         if robots is not None and not robots(url):
             raise ValueError("its site's robots.txt does not allow it")
         request = urllib.request.Request(url, headers={   # noqa: S310
             "User-Agent": USER_AGENT, "Accept": "text/html,text/plain;q=0.9"})
         try:
-            return send(request)
+            return send(request, address)
         except urllib.error.HTTPError as err:
             target = err.headers.get("Location") if err.code in REDIRECTS else None
             err.close()
@@ -387,19 +495,26 @@ def _allowed_by_robots(url: str) -> bool:
     no answer): what the site wants is then not known, so nothing is read."""
     parts = urlsplit(url)
     root = f"{parts.scheme}://{parts.netloc}"
-    if root not in _robots:
-        parser = RobotFileParser()
-        try:
-            with _open(root + "/robots.txt") as response:
-                lines = response.read(MAX_BYTES).decode("utf-8", errors="replace").splitlines()
-            parser.parse(lines)
-        except urllib.error.HTTPError as err:
-            refused = err.code in (401, 403) or err.code >= 500
-            parser.parse(NOTHING_ALLOWED if refused else [])
-        except (urllib.error.URLError, OSError, ValueError):
-            parser.parse(NOTHING_ALLOWED)
+    with _robots_lock:
+        reading = _robots_reading.setdefault(root, threading.Lock())
+    with reading:               # threads asking about one site wait for one read of it
+        parser = _robots.get(root) or _read_robots(root)
         _robots[root] = parser
-    return _robots[root].can_fetch(USER_AGENT, url)
+    return parser.can_fetch(USER_AGENT, url)
+
+
+def _read_robots(root: str) -> RobotFileParser:
+    parser = RobotFileParser()
+    try:
+        with _open(root + "/robots.txt") as response:
+            lines = response.read(MAX_BYTES).decode("utf-8", errors="replace").splitlines()
+        parser.parse(lines)
+    except urllib.error.HTTPError as err:
+        refused = err.code in (401, 403) or err.code >= 500
+        parser.parse(NOTHING_ALLOWED if refused else [])
+    except (urllib.error.URLError, OSError, ValueError):
+        parser.parse(NOTHING_ALLOWED)
+    return parser
 
 
 def fetch_public_page(url: str) -> str | None:

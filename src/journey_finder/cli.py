@@ -15,6 +15,7 @@ import signal
 import sys
 import threading
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from types import FrameType, TracebackType
 from typing import Any, Self
@@ -26,11 +27,15 @@ from journey_core.llm import LLM, ClaudeCodeLLM
 from journey_core.workspace import AppSpace
 
 from journey_finder import __version__
-from journey_finder.finder import EFFORT, MODEL, PARALLEL, QUIET_SECONDS, find_journeys
-from journey_finder.researcher import MAX_ROUNDS, ResearchResult
+from journey_finder.finder import EFFORT, MODEL, PARALLEL, QUIET_SECONDS, ModelCalls, find_journeys
+from journey_finder.researcher import ASKED, MAX_ROUNDS, NO_ANSWER, PAUSED, ResearchResult
 from journey_finder.sources import SourceChecker
 
 PROG = "journey-finder"
+# exit codes: 0 done (nothing new turned up, or the round limit); 2 bad input; 3 the model
+# did not answer or the Claude plan's limit was reached (run it again later: it carries
+# on); 130 stopped by Ctrl-C, after the round or at once
+EXIT = {ASKED: 130, PAUSED: 3, NO_ANSWER: 3}
 CHECKED_WORDS = {Checked.FOUND: "found on the page", Checked.NOT_FOUND: "NOT found on the page",
                  Checked.UNREACHABLE: "page could not be read",
                  Checked.BLOCKED: "page not opened (a code host)",
@@ -70,7 +75,7 @@ def find(argv: list[str], llm: LLM | None, checker: SourceChecker | None) -> int
                              "sooner, when nothing new turns up)")
     parser.add_argument("--parallel", type=_positive, default=PARALLEL, metavar="N",
                         help=f"searches at once in a round (default {PARALLEL})")
-    parser.add_argument("--quiet-seconds", type=float, default=QUIET_SECONDS, metavar="S",
+    parser.add_argument("--quiet-seconds", type=_seconds, default=QUIET_SECONDS, metavar="S",
                         help=f"stop after this long with nothing new (default {QUIET_SECONDS:.0f})")
     parser.add_argument("--model", default=MODEL,
                         help=f"Claude Code model (default {MODEL}); uses your Claude login")
@@ -83,13 +88,16 @@ def find(argv: list[str], llm: LLM | None, checker: SourceChecker | None) -> int
     app = pick_app(args.apps, args.app)
     platform = pick_platform(app, args.platform)
     folder = args.out or Path("journeys") / app.id / platform.value
-    llm = llm or ClaudeCodeLLM(args.model, args.effort)     # your Claude login, never a key
+    calls = ModelCalls()
+    # your Claude login, never a key; each call in a process group of its own, so the
+    # first Ctrl-C reaches only this program and the searches in flight finish
+    llm = llm or ClaudeCodeLLM(args.model, args.effort, runner=calls.run)
     out = sys.stderr if args.json else sys.stdout
     _show_progress()
     print(f"finding {app.name}'s journeys on {platform.label}; saving to {folder} "
           "(Ctrl-C stops and keeps what was found)", file=sys.stderr)
     result: ResearchResult | None = None
-    with CtrlC() as ctrl_c:
+    with CtrlC(calls.stop) as ctrl_c:
         try:
             result = find_journeys(app, platform, folder, llm=llm, rounds=args.rounds,
                                    parallel=args.parallel, quiet_seconds=args.quiet_seconds,
@@ -100,7 +108,7 @@ def find(argv: list[str], llm: LLM | None, checker: SourceChecker | None) -> int
     print(summary(saved, result, folder), file=out)
     if args.json:
         print(json.dumps(saved, indent=1, ensure_ascii=False))
-    return 130 if result is None else 0
+    return 130 if result is None else EXIT.get(result.ended, 0)
 
 
 def pick_app(path: Path, key: str) -> App:
@@ -141,7 +149,7 @@ def summary(saved: dict[str, Any], result: ResearchResult | None, folder: Path) 
             e = result.estimate
             lines.append(f"still missing, roughly: {max(0, round(e.estimated) - e.found)} "
                          f"(an estimate of about {e.estimated:.0f} in all, from how often "
-                         f"each was found; read it as a floor)")
+                         f"each was found; a rough guide, not a count)")
     else:
         lines.append("stopped by Ctrl-C: every journey found so far is kept")
     lines.append(f"read it: {PROG} show {folder}")
@@ -224,6 +232,13 @@ def _positive(text: str) -> int:
     return value
 
 
+def _seconds(text: str) -> float:
+    value = float(text)
+    if not value > 0:                    # also refuses "nan"
+        raise argparse.ArgumentTypeError("must be more than 0")
+    return value
+
+
 def _show_progress() -> None:
     """Research says what each round found; show that on stderr."""
     log = logging.getLogger("journey_finder")
@@ -236,10 +251,12 @@ def _show_progress() -> None:
 
 class CtrlC:
     """The first Ctrl-C asks research to stop after the round it is in; a second stops at
-    once. Either way the list keeps every journey found, since it is saved as it grows."""
+    once, ending the model calls still running (`on_second`). Either way the list keeps
+    every journey found, since it is saved as it grows."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_second: Callable[[], None] = lambda: None) -> None:
         self.asked = False
+        self._on_second = on_second
         self._before: Any = None
 
     def __enter__(self) -> Self:
@@ -254,6 +271,7 @@ class CtrlC:
 
     def _on_ctrl_c(self, signum: int, frame: FrameType | None) -> None:
         if self.asked:
+            self._on_second()
             raise KeyboardInterrupt
         self.asked = True
         print(f"{PROG}: stopping after this round (Ctrl-C again to stop now); "

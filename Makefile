@@ -2,9 +2,8 @@ PY ?= .venv/bin/python
 
 .PHONY: setup check lint types test
 
-# mobile-journey-core is not on PyPI yet: a local copy beside this one, or
-# make setup CORE="mobile-journey-core @ git+https://github.com/msr2604/mobile-journey-core"
-CORE ?= -e ../mobile-journey-core
+# mobile-journey-core comes from PyPI. Working on it too? make setup CORE="-e ../mobile-journey-core"
+CORE ?= mobile-journey-core
 
 setup:            ## create the virtual environment and install with the dev tools
 	python3 -m venv .venv

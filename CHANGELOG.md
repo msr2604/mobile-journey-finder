@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.1.1 (2026-12-08)
+
+Fixes from a review.
+
+- Ctrl-C: the model calls run in a process group of their own, so the first Ctrl-C no
+  longer kills the searches in flight; research stops after the round, as promised. A
+  second Ctrl-C ends the calls still running and stops at once.
+- The stop rule: research stops after two answered rounds in a row with nothing new (and
+  two minutes without a new journey). A round takes longer than two minutes, so before,
+  one empty round ended research. Rounds the model did not answer no longer count
+  towards the round limit.
+- Exit codes: 3 when the model did not answer or the Claude plan's limit was reached
+  (before, 0, as for a finished run); 130 for any Ctrl-C stop.
+- Quotes: a loose match must come from one place on the page and keep its "not"s and
+  numbers, so a quote with a "not" added or dropped, or two places stitched together, is
+  not found. Chinese and Japanese quotes can be found (each character counts as a word).
+  A page with almost no text (built by a script) is "could not be read", not "NOT found".
+- Page text: a `>` inside an attribute value no longer leaks the attribute's text.
+- Page reads connect to the address that was checked as public, so a host name that
+  resolves differently a moment later (DNS rebinding) reaches nothing private. Proxies
+  set in the environment are no longer used. robots.txt is read once per site, with a
+  lock, when threads ask together.
+- `--quiet-seconds` must be more than 0. The quote repair looks up only pages it needs.
+- Docs: the "how many are missing" estimate is a rough guide, not a floor; the README
+  says what a loose quote match allows. `make setup` installs mobile-journey-core from
+  PyPI; the core pin is `>=0.1,<0.2`. CI also runs on Python 3.15.
+
 ## 0.1.0 (2026-12-08)
 
 First public version, created by Mayuresh Raut. It began as the research part of

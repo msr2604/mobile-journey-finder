@@ -50,8 +50,8 @@ def test_it_researches_in_rounds_until_nothing_new_turns_up(tmp_path: Path) -> N
     result = researcher(tmp_path, llm, clock).run(APP, Platform.ANDROID)
 
     assert result.journeys == 2                          # the duplicate was merged
-    assert result.rounds == 2                            # round 2 found nothing: stop
-    assert "no new journey" in result.stopped
+    assert result.rounds == 3                            # rounds 2 and 3 found nothing: stop
+    assert "no new journey in 2 rounds in a row" in result.stopped
     web = [r for r in llm.requests if r.web]
     assert all(r.blocked_domains == prompts.BLOCKED_DOMAINS for r in web)
     assert "Target platform: Android" in web[0].prompt
@@ -169,7 +169,7 @@ def test_removed_journeys_are_listed_so_a_probe_does_not_add_them_back(tmp_path:
 
     llm = FakeLLM(answer, clock, seconds=150)
     result = researcher(tmp_path, llm, clock, parallel=1).run(APP, Platform.ANDROID)
-    assert result.rounds == 2                       # the re-add is not "new": research stops
+    assert result.rounds == 3                       # the re-add is not "new": research stops
     later = [r for r in llm.requests if r.web][1].prompt
     assert "do not add these" in later
     assert "Play a game: duplicate of play-games" in later

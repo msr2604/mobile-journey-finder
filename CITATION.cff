@@ -7,7 +7,7 @@ authors:
     given-names: Mayuresh
     orcid: "https://orcid.org/0009-0009-4209-4029"
     website: "https://github.com/msr2604"
-version: 0.1.0
+version: 0.1.1
 date-released: 2026-12-08
 license: Apache-2.0
 repository-code: "https://github.com/msr2604/mobile-journey-finder"

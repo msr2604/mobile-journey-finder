@@ -119,10 +119,15 @@ def test_the_finder_never_touches_a_phone_or_the_apps_source() -> None:
 
 
 def test_the_finder_starts_no_other_program() -> None:
-    """The model may run `claude`, inside journey_core; the finder itself starts nothing."""
+    """The model may run `claude`, inside journey_core; the finder itself starts nothing.
+    One exception: finder.py's ModelCalls, the runner it hands core, starts what core asks
+    for (the `claude` calls) in a process group of their own, so a Ctrl-C does not end
+    them. It names no program itself."""
     wrong = []
     for path in _files():
         for name in _imported(path):
+            if name == "subprocess" and path.name == "finder.py":
+                continue
             if name.split(".")[0] in STARTS_PROGRAMS:
                 wrong.append(f"{path.name} imports {name}")
         for node in ast.walk(_tree(path)):

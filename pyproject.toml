@@ -19,11 +19,11 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Software Development :: Testing",
     "Topic :: Software Development :: Quality Assurance",
 ]
-# not on PyPI yet: install it first from git (see CONTRIBUTING.md)
-dependencies = ["mobile-journey-core>=0.1.0"]
+dependencies = ["mobile-journey-core>=0.1,<0.2"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]

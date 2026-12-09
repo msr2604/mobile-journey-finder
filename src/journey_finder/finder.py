@@ -9,8 +9,11 @@ journey list is saved as it grows, so stopping early (Ctrl-C, `should_stop`) kee
 that was found.
 """
 
-from collections.abc import Callable
+import subprocess
+import threading
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 from journey_core.book import BookStore
 from journey_core.catalog import App, Platform
@@ -25,6 +28,47 @@ MODEL = "claude-opus-5-5"    # a Claude Code model name or alias
 EFFORT = "high"              # few calls, and each one needs judgement
 QUIET_SECONDS = 120.0        # stop after this long with no new journey (and a whole round)
 PARALLEL = 4                 # probes in one round
+
+
+class ModelCalls:
+    """Runs the `claude` processes the model calls start, each in a process group of its
+    own, so a Ctrl-C in the terminal reaches this program and not the searches in flight
+    (Ctrl-C asks to stop after the round). `stop()` ends every call still running, for a
+    second Ctrl-C; a call started after that ends at once. Give `run` to ClaudeCodeLLM as
+    its runner: it takes what `subprocess.run` takes."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._running: set[subprocess.Popen[Any]] = set()
+        self._stopped = False
+
+    def run(self, args: Sequence[str], *, input: str | None = None,
+            capture_output: bool = False, timeout: float | None = None,
+            **more: Any) -> "subprocess.CompletedProcess[Any]":
+        pipe = subprocess.PIPE if capture_output else None
+        # core's own command (`claude ...`), started as subprocess.run would start it
+        process = subprocess.Popen(args, stdin=subprocess.PIPE if input is not None else None,  # noqa: S603
+                                   stdout=pipe, stderr=pipe, start_new_session=True, **more)
+        with self._lock:
+            self._running.add(process)
+            if self._stopped:
+                process.kill()
+        try:
+            out, err = process.communicate(input, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            raise
+        finally:
+            with self._lock:
+                self._running.discard(process)
+        return subprocess.CompletedProcess(args, process.returncode, out, err)
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stopped = True
+            for process in self._running:
+                process.kill()
 
 
 def find_journeys(app: App, platform: Platform, folder: Path, *, llm: LLM | None = None,

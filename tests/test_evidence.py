@@ -76,7 +76,8 @@ def test_a_quote_the_page_reflowed_still_counts_but_a_paraphrase_does_not() -> N
 
 def test_every_cited_page_is_opened_once_and_the_verdict_is_recorded(tmp_path: Path) -> None:
     opened: list[str] = []
-    pages = {"https://help.example/lists": page_text(PAGE), "https://blog.example/post": "x"}
+    pages = {"https://help.example/lists": page_text(PAGE), "https://blog.example/post":
+             "Notes from the team: what we shipped this month, and what comes next for the app."}
 
     def fetch(url: str) -> str | None:
         opened.append(url)
@@ -223,10 +224,11 @@ def test_only_addresses_on_the_public_internet_count(address: str, public: bool)
 
 def test_a_redirect_to_a_private_address_is_never_asked_for(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sources, "is_public_host", lambda host: host == "example.org")
+    monkeypatch.setattr(sources, "public_address",
+                        lambda host: "93.184.215.14" if host == "example.org" else None)
     asked: list[str] = []
 
-    def send(request: urllib.request.Request) -> Any:
+    def send(request: urllib.request.Request, address: str) -> Any:
         asked.append(request.full_url)
         raise urllib.error.HTTPError(request.full_url, 302, "Found",
                                      {"Location": "http://10.0.0.5/admin"}, None)  # type: ignore[arg-type]
@@ -238,10 +240,10 @@ def test_a_redirect_to_a_private_address_is_never_asked_for(
 
 def test_redirects_are_followed_hop_by_hop_and_not_for_ever(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sources, "is_public_host", lambda host: True)
+    monkeypatch.setattr(sources, "public_address", lambda host: "93.184.215.14")
     asked: list[str] = []
 
-    def send(request: urllib.request.Request) -> Any:
+    def send(request: urllib.request.Request, address: str) -> Any:
         asked.append(request.full_url)
         if request.full_url.endswith("/old"):
             raise urllib.error.HTTPError(request.full_url, 301, "Moved",
@@ -251,7 +253,7 @@ def test_redirects_are_followed_hop_by_hop_and_not_for_ever(
     assert sources._open("https://example.org/old", send) == "the page"
     assert asked == ["https://example.org/old", "https://example.org/new"]
 
-    def loop(request: urllib.request.Request) -> Any:
+    def loop(request: urllib.request.Request, address: str) -> Any:
         raise urllib.error.HTTPError(request.full_url, 302, "Found",
                                      {"Location": request.full_url + "x"}, None)  # type: ignore[arg-type]
 
@@ -341,7 +343,8 @@ def test_a_quote_not_on_its_page_is_fixed_or_dropped_during_research(tmp_path: P
     space = AppSpace(tmp_path)
     help_page, blog = "https://help.example/lists", "https://blog.example/post"
     pages = {help_page: page_text(PAGE),
-             blog: "Our team shipped dark mode for everyone this spring."}
+             blog: "Our team shipped dark mode for everyone this spring, along with faster "
+                   "search and new themes."}
     repairs: list[Request] = []
 
     def answer(request: Request) -> dict[str, Any]:
@@ -456,9 +459,12 @@ def serve(monkeypatch: pytest.MonkeyPatch, pages: dict[str, Any]) -> list[str]:
     raise, or a redirect ("->new address")."""
     asked: list[str] = []
     monkeypatch.setattr(sources, "_robots", {})
-    monkeypatch.setattr(sources, "is_public_host", lambda host: True)
+    monkeypatch.setattr(sources, "public_address", lambda host: "93.184.215.14")
 
     class Opener:
+        def __init__(self, address: str) -> None:
+            assert address == "93.184.215.14"         # it connects to the checked address
+
         def open(self, request: urllib.request.Request, timeout: float) -> Any:
             url = request.full_url
             asked.append(url)

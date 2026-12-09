@@ -27,7 +27,7 @@ flowchart LR
     S --> J["Journeys with<br/>quoted sources"]
     J --> C["Code opens each page<br/>and looks for the quote"]
     C --> B[("The journey list")]
-    B -- "nothing new for 2 minutes" --> Stop["stop"]
+    B -- "nothing new in 2 rounds" --> Stop["stop"]
 ```
 
 - **Quotes are checked.** A journey cites pages with the exact words that support it; code

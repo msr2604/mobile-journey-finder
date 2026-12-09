@@ -45,8 +45,8 @@ journey-finder: research round 2: 5 new journeys (19 in the list)
 23 journeys found, saved in journeys/wikipedia/android/book.json
 quotes checked on their page: 41 found on the page, 3 NOT found on the page, 2 page could not be read
 backed by a quote found on its page: 22 of 23
-stopped after 5 rounds: no new journey for 131 s (rule: 120 s)
-still missing, roughly: 3 (an estimate of about 26 in all, from how often each was found; read it as a floor)
+stopped after 6 rounds: no new journey in 2 rounds in a row (612 s; rule: 2 rounds and 120 s)
+still missing, roughly: 3 (an estimate of about 26 in all, from how often each was found; a rough guide, not a count)
 read it: journey-finder show journeys/wikipedia/android
 ```
 
@@ -63,8 +63,17 @@ journey-finder show journeys/wikipedia/android            # read a list in plain
 ```
 
 ⏹️ **Ctrl-C** stops after the round it is in, and keeps everything found so far (the list
-is saved after every change). Press it twice to stop at once; nothing is lost either way.
-Run it again on the same folder and it carries on from that list.
+is saved after every change). The searches in flight run in their own process group, so
+Ctrl-C does not cut them short. Press it twice to stop at once (the searches in flight are
+ended); nothing already found is lost either way. Run it again on the same folder and it
+carries on from that list.
+
+It stops on its own when two rounds in a row bring nothing new (and two minutes have
+passed since the last new journey), or after 12 answered rounds.
+
+Exit codes, for scripts: **0** finished; **2** bad input; **3** the model did not answer
+or your Claude plan's limit was reached (run it again later: it carries on); **130**
+stopped by Ctrl-C.
 
 ## What goes in: `app.toml`
 
@@ -167,18 +176,24 @@ rounds on a journey list you already hold.
   than three words never counts.
 - **A quote not found gets one fair chance.** After each round the model is shown the
   page's own text nearest to it and may copy the right words or drop the citation. Code
-  looks the new words up again; only words that are on the page are kept.
+  looks the new words up again and keeps them only if it finds them on the page.
 - **It never reads the app's code.** Code hosts, their mirrors, translation sites and APK
   download sites are blocked from search and from page reads, so the list stays
   independent of the code (and can be used to judge tools that do read it).
 - **It says how much it may have missed.** From how often each journey was found, it
-  estimates how many there are in all (the Chao1 estimate). Read it as a floor, not a
-  promise.
+  estimates how many there are in all (the Chao1 estimate). Read it as a rough guide:
+  it relies on each search saying which listed journeys it saw again, and a search that
+  leaves some out makes the estimate too high.
 - **A web page cannot wipe the list.** One reply may take at most two journeys off it, and
   the tidy-up step only merges duplicates.
 - **"Found" means the words are on the page.** It does not mean the page is right, or that
   the app still works that way. Names of buttons and screens are hints until someone walks
   the journey in the app.
+- **What "found" allows.** Pages reflow, so a quote may match loosely: most of its words
+  in runs of four, in one place on the page. A loose match must keep the page's "not"s
+  and numbers, so a quote that adds or drops a "not", or joins two places on a page, is
+  not found; a change to another single word can still pass. A page with almost no text
+  (one a script builds in the browser) counts as "could not be read", not "NOT found".
 
 ## One research round, step by step
 
@@ -202,7 +217,7 @@ sequenceDiagram
     F->>B: keep only words that are really on the page
     F->>M: tidy up: merge duplicates
     F->>B: merged
-    Note over F: stop when a round brings nothing new for 2 minutes
+    Note over F: stop when 2 rounds in a row bring nothing new
 ```
 
 ## Good to know
