@@ -9,6 +9,14 @@ authors:
     website: "https://github.com/msr2604"
 version: 0.1.1
 date-released: 2026-12-09
+doi: 10.5281/zenodo.25038397
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.25038397
+    description: "All versions; always points to the latest"
+  - type: doi
+    value: 10.5281/zenodo.25038398
+    description: "Version 0.1.1"
 license: Apache-2.0
 repository-code: "https://github.com/msr2604/mobile-journey-finder"
 abstract: >-

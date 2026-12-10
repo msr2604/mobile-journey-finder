@@ -3,6 +3,7 @@
 [![ci](https://github.com/msr2604/mobile-journey-finder/actions/workflows/ci.yml/badge.svg)](https://github.com/msr2604/mobile-journey-finder/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/msr2604/mobile-journey-finder/blob/main/LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://github.com/msr2604/mobile-journey-finder/blob/main/CONTRIBUTING.md)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25038397.svg)](https://doi.org/10.5281/zenodo.25038397)
 
 🧭 **Name a mobile app. Get back what people actually do with it: a list of user journeys,
 each one backed by a quote from a public page, and every quote checked on that page.**
@@ -275,6 +276,8 @@ the box and you are added to [ADOPTERS.md](https://github.com/msr2604/mobile-jou
 If it helps your work, please cite it. GitHub's **Cite this repository** button (on the
 right of the repository page) gives the entry from
 [CITATION.cff](https://github.com/msr2604/mobile-journey-finder/blob/main/CITATION.cff).
+
+DOI (all versions): [10.5281/zenodo.25038397](https://doi.org/10.5281/zenodo.25038397).
 
 Author: Mayuresh Raut ([ORCID 0009-0009-4209-4029](https://orcid.org/0009-0009-4209-4029)).
 
