@@ -184,3 +184,11 @@ def test_a_page_cut_at_the_size_limit_says_so(monkeypatch: pytest.MonkeyPatch) -
     assert text.endswith(CUT)
     # a quote missing from what was read may be in the rest: not read, not "not found"
     assert SourceChecker._verdict("tap the share button now", text).name == "UNREACHABLE"
+
+
+def test_check_is_taken_as_subprocess_run_takes_it() -> None:
+    calls = ModelCalls()
+    with pytest.raises(subprocess.CalledProcessError):
+        calls.run([sys.executable, "-c", "raise SystemExit(3)"], capture_output=True,
+                  check=True)
+    assert calls.run([sys.executable, "-c", "raise SystemExit(3)"]).returncode == 3

@@ -46,7 +46,7 @@ class ModelCalls:
 
     def run(self, args: Sequence[str], *, input: str | None = None,
             capture_output: bool = False, timeout: float | None = None,
-            **more: Any) -> "subprocess.CompletedProcess[Any]":
+            check: bool = False, **more: Any) -> "subprocess.CompletedProcess[Any]":
         pipe = subprocess.PIPE if capture_output else None
         # core's own command (`claude ...`), started as subprocess.run would start it
         process = subprocess.Popen(args, stdin=subprocess.PIPE if input is not None else None,  # noqa: S603
@@ -64,6 +64,8 @@ class ModelCalls:
         finally:
             with self._lock:
                 self._running.discard(process)
+        if check and process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, args, out, err)
         return subprocess.CompletedProcess(args, process.returncode, out, err)
 
     def stop(self) -> None:

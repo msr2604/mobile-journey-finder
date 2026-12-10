@@ -43,6 +43,7 @@ From a second review:
   and a quote not in the part read is "could not be read". A charset Python does not know
   is read as UTF-8 instead of making the page unreadable.
 - One reply adds at most 25 journeys, as it removes at most 2.
+- The model-call runner takes `check=` as `subprocess.run` does, not passing it to `Popen`.
 - README: macOS and Linux only (Windows untested); how long page copies are kept.
 
 ## 0.1.0 (2026-12-08)
