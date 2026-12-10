@@ -263,10 +263,20 @@ first, and checks its sources. See
 [docs/SIMILAR.md](https://github.com/msr2604/mobile-journey-finder/blob/main/docs/SIMILAR.md)
 for a short comparison.
 
-## How to cite
+## 👋 Using it? Tell us
 
-If you use journey-finder in your work, please cite it: GitHub's **Cite this repository**
-button reads [CITATION.cff](https://github.com/msr2604/mobile-journey-finder/blob/main/CITATION.cff).
+If mobile-journey-finder helped you, even once, please
+[say so with this short form](https://github.com/msr2604/mobile-journey-finder/issues/new?template=using-this.yml).
+It takes a minute. Knowing who uses it, and what for, decides what gets built next. Tick
+the box and you are added to [ADOPTERS.md](https://github.com/msr2604/mobile-journey-finder/blob/main/ADOPTERS.md).
+
+## 📚 How to cite
+
+If it helps your work, please cite it. GitHub's **Cite this repository** button (on the
+right of the repository page) gives the entry from
+[CITATION.cff](https://github.com/msr2604/mobile-journey-finder/blob/main/CITATION.cff).
+
+Author: Mayuresh Raut ([ORCID 0009-0009-4209-4029](https://orcid.org/0009-0009-4209-4029)).
 
 ## License
 

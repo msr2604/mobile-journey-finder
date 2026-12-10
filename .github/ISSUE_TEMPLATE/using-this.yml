@@ -1,0 +1,45 @@
+name: "👋 I use this"
+description: Tell us you use mobile-journey-finder. It takes a minute and helps decide what gets built next.
+title: "Using it: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you! Knowing who uses mobile-journey-finder, and what for, is the best guide to what to
+        build next. Share as much or as little as you like.
+  - type: input
+    id: who
+    attributes:
+      label: Who are you?
+      description: Your name, team, lab, company or project. A link is welcome.
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of place is it?
+      options:
+        - A company
+        - A university or research lab
+        - A government or public body
+        - An open-source project
+        - Just me
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What do you use it for?
+      description: One or two lines. For example "accessibility checks before each Android release".
+    validations:
+      required: true
+  - type: textarea
+    id: wish
+    attributes:
+      label: What would make it more useful to you?
+  - type: checkboxes
+    id: listing
+    attributes:
+      label: May we list you?
+      options:
+        - label: Yes, you may add us to ADOPTERS.md in this repository.

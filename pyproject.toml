@@ -36,6 +36,7 @@ Changelog = "https://github.com/msr2604/mobile-journey-finder/blob/main/CHANGELO
 
 [project.scripts]
 journey-finder = "journey_finder.cli:main"
+mobile-journey-finder = "journey_finder.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
