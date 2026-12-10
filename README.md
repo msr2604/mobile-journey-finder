@@ -5,8 +5,9 @@
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://github.com/msr2604/mobile-journey-finder/blob/main/CONTRIBUTING.md)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25038397.svg)](https://doi.org/10.5281/zenodo.25038397)
 
-🧭 **Name a mobile app. Get back what people actually do with it: a list of user journeys,
-each one backed by a quote from a public page, and every quote checked on that page.**
+🧭 **Name a mobile app. Get back what people actually do with it: a list of user journeys
+that come with their sources, where each quote is checked on its page and the result of
+that check is recorded per quote.**
 
 The command is `journey-finder`. It reads what the public can read about an app (its
 store listing, help centre, release notes, reviews) with a model, a few angles at a time,
@@ -23,8 +24,8 @@ one step of it. A good list of journeys is the to-do list of any test plan, and 
 yardstick for "how much of what people do did we cover?".
 
 Writing that list by hand is slow, and a model asked straight out will make some up. So
-`journey-finder` makes the model show its work 🔍: every journey needs a page and the exact
-words on it, and plain code goes and looks.
+`journey-finder` makes the model show its work 🔍: it asks for a page and the exact words on
+it for every journey, and plain code goes and looks.
 
 ## Quick start 🚀
 
@@ -32,6 +33,7 @@ You need Python 3.12+ on macOS or Linux and the [Claude Code](https://claude.com
 CLI, signed in to your Claude plan (`claude auth login`).
 Teams and CI can use an Anthropic API key instead: `pip install "mobile-journey-core[api]"`,
 put the key in `ANTHROPIC_API_KEY`, and add `--backend api` (or set `JOURNEY_BACKEND=api`).
+Every call is then billed to that key; "The api backend" below says what else differs.
 Windows is not tested: Ctrl-C and ending a stuck call rely on POSIX process groups.
 
 ```bash
@@ -60,6 +62,7 @@ quotes checked on their page: 41 found on the page, 3 NOT found on the page, 2 p
 backed by a quote found on its page: 22 of 23
 stopped after 6 rounds: no new journey in 2 rounds in a row (612 s; rule: 2 rounds and 120 s)
 still missing, roughly: 3 (an estimate of about 26 in all, from how often each was found; a rough guide, not a count)
+model cost: $3.10 at API list prices (what the calls would cost; on a Claude plan you pay the plan)
 read it: journey-finder show journeys/wikipedia/android
 ```
 
@@ -71,15 +74,16 @@ More ways to run it:
 journey-finder apps.toml --app wikipedia --platform ios   # one app of several, on iOS
 journey-finder examples/app.toml --out found/wiki         # choose the folder
 journey-finder examples/app.toml --rounds 2               # a quick, shallow look
-journey-finder examples/app.toml --json > list.json       # the list as JSON on stdout
+journey-finder examples/app.toml --json > list.json       # the list as JSON, with cost_usd
 journey-finder show journeys/wikipedia/android            # read a list in plain words
 ```
 
 ⏹️ **Ctrl-C** stops after the round it is in, and keeps everything found so far (the list
 is saved after every change). The searches in flight run in their own process group, so
-Ctrl-C does not cut them short. Press it twice to stop at once (the searches in flight are
-ended); nothing already found is lost either way. Run it again on the same folder and it
-carries on from that list.
+Ctrl-C does not cut them short. Press it twice to stop at once: the program ends without
+waiting, and the searches in flight are ended (on the api backend they cannot be ended:
+they are left behind, and billed). Nothing already found is lost either way. Run it again
+on the same folder and it carries on from that list.
 
 It stops on its own when two rounds in a row bring nothing new (and two minutes have
 passed since the last new journey), but not before every search angle was asked once; or
@@ -88,7 +92,7 @@ after 12 answered rounds.
 Exit codes, for scripts: **0** finished; **2** bad input; **3** the model did not answer
 or your Claude plan's limit was reached (run it again later: it carries on, with the
 search angles it has not run yet); **130** stopped by Ctrl-C; **143** or **129** ended by
-a kill or a closed terminal. Either way the model calls still running are ended too.
+a kill or a closed terminal, which stop at once as a second Ctrl-C does.
 
 ## What goes in: `app.toml`
 
@@ -120,7 +124,7 @@ The folder (`--out`, by default `journeys/APP/PLATFORM/`) holds:
 |---|---|
 | `book.json` | the journey list, saved after every change |
 | `events.jsonl` | every change to it, in order: who added what, and why |
-| `research/` | every model reply as it came, and a copy of each page whose quote was checked |
+| `research/` | every model reply as it came (searches, quote repairs, tidy-ups), a copy of each page whose quote was checked, and `untidied.json`: the journeys no tidy-up has answered for yet |
 
 One journey from `book.json`, trimmed (fields left empty here are for tools that later
 walk the journey in the app):
@@ -161,6 +165,9 @@ walk the journey in the app):
   find; one found by a single search was nearly missed.
 - `conditions` says what the journey is only available under, when a source says so: a
   region, an account type, a feature flag, hardware, a paid tier, a platform.
+- With `--json`, the printed list also has `cost_usd`: what the run's model calls cost at
+  API list prices (on a Claude plan you pay the plan, not this), or `null` for a run
+  stopped at once.
 
 ## Use it from Python 🐍
 
@@ -183,8 +190,10 @@ rounds on a journey list you already hold.
 
 ## How it stays honest ✅
 
-- **Every journey needs a quote.** A source is a page and the exact words on it that
-  support the journey. No words, no support.
+- **Every journey is asked for a quote.** A source is a page and the exact words on it
+  that support the journey. No words, no support. A journey whose quote is not found
+  stays on the list and is marked so: the summary counts how many have a quote that was
+  found, and `show` marks each one that has none.
 - **Code checks every quote, not the model.** It opens the page (public addresses only,
   robots.txt respected, a size cap and timeouts), takes the text a reader actually sees
   (not scripts, comments or hidden elements) and looks for the words. A quote of fewer
@@ -201,12 +210,19 @@ rounds on a journey list you already hold.
   it relies on each search saying which listed journeys it saw again, and a search that
   leaves some out makes the estimate too high.
 - **A web page cannot wipe the list.** One reply may take at most two journeys off it
-  (named by id or by name), and may rewrite the words of at most three; every change is
-  kept in `events.jsonl`. The tidy-up step only merges duplicates, and the same two
-  limits hold for it, for every journey that was on the list before its round. Only the
-  journeys its own round added can it merge without a limit (searches that run at once
-  find the same task several times), so the most a page can cost through tidy-up is two
-  listed journeys and that round's new ones.
+  (named by id or by name) and bring at most two that need an account back; it may
+  rewrite at most three (name, goal, steps, end, where it starts, what it needs first,
+  conditions), add at most 40 and cite at most 60 pages, four for one journey. A journey
+  found again under a listed name gives its sources, not its words. Every change is kept
+  in `events.jsonl`.
+- **Tidy-up merges duplicates, within limits.** A journey leaves the list only as the
+  duplicate of one that stays (never of itself), and that one takes over its sources. For
+  journeys an earlier tidy-up already went over, the limits above hold. The rest (the
+  round's new ones: searches that run at once find the same task several times) it may
+  merge more freely, but one journey takes in at most six others, and with four
+  searches at once at least a fifth of them stay. In a first round that is the whole
+  list, so a steered tidy-up could still take most of it; and a name that was removed is
+  not added again. What is over a limit stays on the list and is logged.
 - **"Found" means the words are on the page.** It does not mean the page is right, or that
   the app still works that way. Names of buttons and screens are hints until someone walks
   the journey in the app.
@@ -244,7 +260,8 @@ sequenceDiagram
 ## Good to know
 
 - 🐢 A full run takes a while (each round is several model calls with web search) and
-  uses your Claude plan. Use `--rounds 2` for a quick look.
+  uses your Claude plan, or with `--backend api` your API key. Use `--rounds 2` for a
+  quick look. The summary says what the calls cost.
 - It uses the standard library only, plus
   [mobile-journey-core](https://github.com/msr2604/mobile-journey-core) for the shared
   journey list, catalog and model interface.
@@ -255,6 +272,26 @@ sequenceDiagram
   also gets none of your Claude settings, hooks or memory, and no API keys in its
   environment.
 - Inside the package: [`src/journey_finder/README.md`](https://github.com/msr2604/mobile-journey-finder/blob/main/src/journey_finder/README.md).
+
+## The api backend
+
+`--backend api` calls the Anthropic API with your key instead of the `claude` command.
+What differs from the default:
+
+- **It is billed per call**, to the key's account, with no spending limit in this tool.
+  The summary's "model cost" line is what the calls that answered cost, worked out at
+  list prices.
+- **A call in flight cannot be ended.** Ctrl-C twice (or a kill) ends the program at once,
+  but the calls already sent run on at Anthropic and are billed.
+- **None of the Claude Code isolation applies**, because Claude Code is not used: the key
+  stays in this program's environment for the whole run. The search and fetch run on
+  Anthropic's servers, not on your machine.
+- **Copies of blocked sites are blocked by a fixed list** of archive, translation and
+  reader services. The default backend reads each address and refuses any copy that names
+  a blocked site, so it catches more.
+
+The api backend is new: it is tested against a stand-in for the API and is not yet in
+daily use.
 
 ## Similar tools
 

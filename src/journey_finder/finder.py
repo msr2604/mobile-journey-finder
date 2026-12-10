@@ -2,7 +2,8 @@
 
     folder/book.json       the journey list, saved after every change
     folder/events.jsonl    every change to it, in order
-    folder/research/       each model reply, and a copy of every page whose quote was checked
+    folder/research/       each model reply, a copy of every page whose quote was checked,
+                           and which journeys no tidy-up has answered for yet
 
 This is what the `journey-finder` command runs; use it from Python the same way. The
 journey list is saved as it grows, so stopping early (Ctrl-C, `should_stop`) keeps all
@@ -98,8 +99,9 @@ def find_journeys(app: App, platform: Platform, folder: Path, *, llm: LLM | None
     is added to, not started over.
 
     `llm`: the model; by default Claude Code on your signed-in Claude plan (never an API
-    key). `checker`: opens each cited page and looks for the quote; by default it reads
-    the public web, politely (robots.txt, public addresses only)."""
+    key; for the API, pass `journey_core.llm.make_llm("api", MODEL, EFFORT)`). `checker`:
+    opens each cited page and looks for the quote; by default it reads the public web,
+    politely (robots.txt, public addresses only)."""
     space = AppSpace(folder)
     checker = checker or SourceChecker(cache_dir=space.research / "pages")
     with BookStore(space) as store:

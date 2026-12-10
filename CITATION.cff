@@ -1,13 +1,13 @@
 cff-version: 1.2.0
 message: "If you use mobile-journey-finder, please cite it as below."
-title: "mobile-journey-finder: a mobile app's user journeys, found in public pages and backed by checked quotes"
+title: "mobile-journey-finder: a mobile app's user journeys, found in public pages, with each quote checked on its page"
 type: software
 authors:
   - family-names: Raut
     given-names: Mayuresh
     orcid: "https://orcid.org/0009-0009-4209-4029"
     website: "https://github.com/msr2604"
-version: 0.1.1
+version: 0.1.2
 date-released: 2026-12-09
 doi: 10.5281/zenodo.25038397
 identifiers:

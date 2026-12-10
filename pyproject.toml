@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mobile-journey-finder"
 dynamic = ["version"]
-description = "Finds a mobile app's user journeys from public pages (help centre, store listing, release notes) with a model, each backed by a quote."
+description = "Finds a mobile app's user journeys from public pages with a model: journeys come with their sources, each quote is checked on its page, and the result of that check is recorded per quote."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]     # the credit travels with every copy
@@ -23,7 +23,7 @@ classifiers = [
     "Topic :: Software Development :: Testing",
     "Topic :: Software Development :: Quality Assurance",
 ]
-dependencies = ["mobile-journey-core>=0.1.1,<0.2"]
+dependencies = ["mobile-journey-core>=0.1.2,<0.2"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]

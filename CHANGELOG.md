@@ -1,5 +1,75 @@
 # Changelog
 
+## 0.1.2 (unreleased)
+
+- Needs mobile-journey-core 0.1.2 (research no longer fetches private addresses; the API
+  backend says at once what is missing).
+
+Tidy-up (the call that merges duplicates after a round):
+
+- A journey is never removed as a duplicate of itself. Before, a reply that named the
+  journey by its name, or by its id in other letters, got past that check and the journey
+  was lost.
+- A duplicate removed by its name hands its sources and sightings to the journey that
+  stays, as one removed by id always did.
+- One journey takes in at most 6 others in one tidy-up (the most in a real one was 4),
+  and at least one in every "searches at once + 1" of the journeys being tidied stays
+  (one in five by default). Before, a first-round tidy-up could merge the whole list
+  into one journey. What is over a limit stays on the list and is logged.
+- If a tidy-up fails, or the plan pauses before it, the journeys it should have gone
+  over are remembered in `research/untidied.json`, and the next tidy-up that answers
+  merges them, in the next round or the next run. Before, they counted as "listed
+  before" from then on, and only two could be merged per round.
+- The tidy-up's reply is kept as `research/round-NN-tidy.json`, like every other reply.
+- Tidy-up no longer adds sources (it reads no page) or changes whether a journey needs
+  an account.
+
+What one reply may change:
+
+- It may cite at most 60 pages, and 4 for one journey (real replies: up to 40, and 4).
+  Before, one reply could attach hundreds of pages, each then opened and read.
+- Where a journey starts, what it needs first and its conditions count as its words: one
+  reply changes them on at most three listed journeys. It brings at most two journeys
+  that need an account back into scope.
+- A journey "added" again under a listed name is that journey found again: it gives its
+  sources and its sighting, and the words on the list stay. Before, the first three such
+  adds in a reply overwrote the words and the rest printed a warning ("rewrites more
+  than 3 journeys"), on normal replies too. The warning is now only for an update whose
+  words were left out.
+- Not changed: a reply may still change how important it says each journey is.
+
+The api backend (`--backend api`):
+
+- A second Ctrl-C, a kill or a closed terminal ends the program at once on both
+  backends. Before, on the api backend it waited for the calls in flight. Those calls
+  cannot be ended and are billed; the summary says so.
+- The summary says what the model calls cost at API list prices. On the api backend
+  that is what the key is billed; on the plan backend it is what the calls would cost
+  (you pay the plan). `--json` has it as `cost_usd`, each kept reply has its own
+  `cost_usd`, and `ResearchResult` has `cost_usd` for Python callers.
+- README and SECURITY.md say what differs on the api backend: billed per call, no Claude
+  Code isolation, copies of blocked sites stopped by a fixed list. It is new, tested
+  against a stand-in for the API, and not yet in daily use.
+
+The quote-repair prompt:
+
+- The page text sits in a tag whose name is partly random and new for each call, so a
+  page cannot close it. The journey's name, the page's address, the quote and the page
+  text all lose their `<` and `>`. Prompt version `research-8`.
+
+The command:
+
+- `--help` shows a short `APP.toml` (an install has no `examples/` folder).
+- Help, `--version` and messages name the command as it was typed: `journey-finder` or
+  `mobile-journey-finder`.
+
+Words:
+
+- The description no longer says every journey is backed by a checked quote. What the
+  code does: journeys come with their sources, each quote is checked on its page, and
+  the result of that check is recorded per quote. A journey whose quote is not found
+  stays on the list, marked so.
+
 ## 0.1.1 (2026-12-09)
 
 - New: `--backend api` (or `JOURNEY_BACKEND=api`) calls the model through the Anthropic

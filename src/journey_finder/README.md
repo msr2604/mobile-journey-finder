@@ -38,6 +38,12 @@ flowchart LR
   citation. Code looks the new words up on the page again and keeps them only if they are
   there; a quote the model leaves or cannot fix stays marked "not found". The reply is
   kept as `round-NN-repair.json`.
+- **Duplicates are merged after each round.** Searches that run at once find the same
+  task several times. One extra call (no web) names the duplicates; each is removed only
+  as the duplicate of a journey that stays, which takes over its sources. One journey
+  takes in at most six others, and a share of the round's journeys always stays. The
+  reply is kept as `round-NN-tidy.json`. If the call fails, `untidied.json` remembers
+  which journeys still wait, and the next round or the next run tidies them.
 - **The maker's own pages come first.** One first-round lens reads the app's store listing
   and its "what's new" notes, its help centre, FAQ and support pages: they list features
   most completely. Never its code repository or its translation files.

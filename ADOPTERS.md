@@ -12,4 +12,5 @@ Or open a pull request that adds one row here.
 |---|---|---|
 | *your name, team or organisation (a link is welcome)* | *one line: for example "accessibility checks before each Android release"* | *month and year* |
 
-Would you rather not be listed in public? Fill in the form and leave the box unticked.
+Would you rather not be listed here? Leave the box unticked. The form itself is a public
+issue on GitHub, so share only what you are happy for anyone to read.

@@ -1,11 +1,12 @@
-"""The `journey-finder` command.
+"""The `journey-finder` command (also installed as `mobile-journey-finder`).
 
-    journey-finder examples/app.toml                      find Wikipedia's journeys
+    journey-finder app.toml                               find the app's journeys
     journey-finder apps.toml --app wikipedia --platform ios --out found/wiki-ios
     journey-finder show found/wiki-ios                    read a list back in plain words
 
-APP.toml holds one or more [[app]] tables (the journey_core.catalog format). The list is
-saved to FOLDER/book.json after every change, so Ctrl-C keeps all that was found.
+APP.toml holds one or more [[app]] tables (the journey_core.catalog format; `--help` shows
+one). The list is saved to FOLDER/book.json after every change, so Ctrl-C keeps all that
+was found.
 """
 
 import argparse
@@ -31,12 +32,20 @@ from journey_finder.finder import EFFORT, MODEL, PARALLEL, QUIET_SECONDS, ModelC
 from journey_finder.researcher import ASKED, MAX_ROUNDS, NO_ANSWER, PAUSED, ResearchResult
 from journey_finder.sources import SourceChecker
 
-PROG = "journey-finder"
 # exit codes: 0 done (nothing new turned up, or the round limit); 2 bad input; 3 the model
 # did not answer or the Claude plan's limit was reached (run it again later: it carries
 # on); 130 stopped by Ctrl-C, after the round or at once; 143 or 129 a kill (SIGTERM)
-# or a closed terminal (SIGHUP), which end the model calls too
+# or a closed terminal (SIGHUP), which stop at once too
 EXIT = {ASKED: 130, PAUSED: 3, NO_ANSWER: 3}
+API = "api"                              # the backend that is billed for each call
+# the shortest APP.toml, shown in --help: a `pip install` brings no examples folder
+EXAMPLE = """\
+APP.toml, at its shortest:
+  [[app]]
+  id = "wikipedia"
+  name = "Wikipedia"
+  android_package = "org.wikipedia"     # or ios_bundle = "org.wikimedia.wikipedia"
+"""
 CHECKED_WORDS = {Checked.FOUND: "found on the page", Checked.NOT_FOUND: "NOT found on the page",
                  Checked.UNREACHABLE: "page could not be read",
                  Checked.BLOCKED: "page not opened (a code host)",
@@ -52,19 +61,27 @@ def main(argv: list[str] | None = None, llm: LLM | None = None,
             return show(args[1:])
         return find(args, llm, checker)
     except JourneyError as err:
-        print(f"{PROG}: {err}", file=sys.stderr)
+        print(f"{_prog()}: {err}", file=sys.stderr)
         return 2
+
+
+def _prog() -> str:
+    """The command as it was typed (`journey-finder` or `mobile-journey-finder`): argparse
+    works it out from how the program was started, for its own help and for our messages."""
+    return argparse.ArgumentParser(add_help=False).prog
 
 
 # ---- journey-finder APP.toml ------------------------------------------------------------
 
 def find(argv: list[str], llm: LLM | None, checker: SourceChecker | None) -> int:
     parser = argparse.ArgumentParser(
-        prog=PROG, epilog=f"read a saved list: {PROG} show FOLDER",
-        description="Find a mobile app's user journeys in its public pages, each backed by a "
-                    "quote that is checked on its page.")
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=EXAMPLE + "\nread a saved list: %(prog)s show FOLDER",
+        description="Find a mobile app's user journeys in its public pages: journeys come "
+                    "with their\nsources, each quote is checked on its page, and the "
+                    "result of that check is\nrecorded per quote.")
     parser.add_argument("apps", type=Path, metavar="APP.toml",
-                        help="one or more [[app]] tables (see examples/app.toml)")
+                        help="one or more [[app]] tables (the shortest one is shown below)")
     parser.add_argument("--app", default="", metavar="ID",
                         help="which app in the file (needed when it holds more than one)")
     parser.add_argument("--platform", choices=[p.value for p in Platform],
@@ -82,11 +99,13 @@ def find(argv: list[str], llm: LLM | None, checker: SourceChecker | None) -> int
     parser.add_argument("--backend", choices=BACKENDS, default=None,
                         help="how the model is called: plan (the claude command, signed in "
                              "with your Claude subscription) or api (your key in "
-                             "ANTHROPIC_API_KEY). Default: JOURNEY_BACKEND, else plan")
+                             "ANTHROPIC_API_KEY; every call is billed to it). Default: "
+                             "JOURNEY_BACKEND, else plan")
     parser.add_argument("--effort", default=EFFORT, help=f"model effort (default {EFFORT})")
     parser.add_argument("--json", action="store_true",
-                        help="print the journey list as JSON (the summary goes to stderr)")
-    parser.add_argument("--version", action="version", version=f"{PROG} {__version__}")
+                        help="print the journey list as JSON, with the run's model cost as "
+                             "cost_usd (the summary goes to stderr)")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = parser.parse_args(argv)
 
     app = pick_app(args.apps, args.app)
@@ -95,9 +114,9 @@ def find(argv: list[str], llm: LLM | None, checker: SourceChecker | None) -> int
     calls = ModelCalls()
     # by default your Claude login, each call in a process group of its own, so the first
     # Ctrl-C reaches only this program and the searches in flight finish; with
-    # --backend api, the Anthropic API and your key
-    llm = llm or make_llm(backend_from(args.backend), args.model, args.effort,
-                          runner=calls.run)
+    # --backend api, the Anthropic API and your key (no process: `calls` ends nothing)
+    backend = backend_from(args.backend)
+    llm = llm or make_llm(backend, args.model, args.effort, runner=calls.run)
     out = sys.stderr if args.json else sys.stdout
     _show_progress()
     print(f"finding {app.name}'s journeys on {platform.label}; saving to {folder} "
@@ -111,9 +130,11 @@ def find(argv: list[str], llm: LLM | None, checker: SourceChecker | None) -> int
         except KeyboardInterrupt:
             print("stopped at once", file=sys.stderr)
     saved = read_book(AppSpace(folder)) or {}
-    print(summary(saved, result, folder), file=out)
+    print(summary(saved, result, folder, backend), file=out)
     if args.json:
-        print(json.dumps(saved, indent=1, ensure_ascii=False))
+        # what the calls that answered cost; not known for a run stopped at once
+        cost = None if result is None else round(result.cost_usd, 4)
+        print(json.dumps({**saved, "cost_usd": cost}, indent=1, ensure_ascii=False))
     if result is None:
         return 128 + (ctrl_c.ended_by or signal.SIGINT)
     return EXIT.get(result.ended, 0)
@@ -121,7 +142,8 @@ def find(argv: list[str], llm: LLM | None, checker: SourceChecker | None) -> int
 
 def pick_app(path: Path, key: str) -> App:
     if not path.is_file():
-        raise ConfigError(f"{path} is not a file; see examples/app.toml for the format")
+        raise ConfigError(f"{path} is not a file; it holds one or more [[app]] tables "
+                          f"({_prog()} --help shows one)")
     apps = read_catalog(path)
     if not apps:
         raise ConfigError(f"{path} holds no app: each one starts with [[app]]")
@@ -143,7 +165,8 @@ def pick_platform(app: App, asked: str | None) -> Platform:
     return platform
 
 
-def summary(saved: dict[str, Any], result: ResearchResult | None, folder: Path) -> str:
+def summary(saved: dict[str, Any], result: ResearchResult | None, folder: Path,
+            backend: str = "") -> str:
     journeys = _live(saved)
     checks = Counter(e.checked for j in journeys for e in j.evidence if e.source)
     lines = [f"{len(journeys)} journeys found, saved in {folder / 'book.json'}",
@@ -158,17 +181,24 @@ def summary(saved: dict[str, Any], result: ResearchResult | None, folder: Path) 
             lines.append(f"still missing, roughly: {max(0, round(e.estimated) - e.found)} "
                          f"(an estimate of about {e.estimated:.0f} in all, from how often "
                          f"each was found; a rough guide, not a count)")
+        if result.cost_usd:
+            lines.append(f"model cost: ${result.cost_usd:.2f} at API list prices" + (
+                ", billed to your API key" if backend == API else
+                " (what the calls would cost; on a Claude plan you pay the plan)"))
     else:
         lines.append("stopped at once (Ctrl-C, or the program was ended): every journey "
                      "found so far is kept")
-    lines.append(f"read it: {PROG} show {folder}")
+        if backend == API:
+            lines.append("model calls still in flight were not waited for; the API cannot "
+                         "take them back, so they are billed")
+    lines.append(f"read it: {_prog()} show {folder}")
     return "\n".join(lines)
 
 
 # ---- journey-finder show FOLDER ---------------------------------------------------------
 
 def show(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog=f"{PROG} show",
+    parser = argparse.ArgumentParser(prog=f"{_prog()} show",
                                      description="Print a saved journey list in plain words.")
     parser.add_argument("folder", type=Path, metavar="FOLDER",
                         help="the folder holding book.json (or book.json itself)")
@@ -257,7 +287,7 @@ def _show_progress() -> None:
     log = logging.getLogger("journey_finder")
     if not log.handlers:
         handler = logging.StreamHandler()
-        handler.setFormatter(logging.Formatter(f"{PROG}: %(message)s"))
+        handler.setFormatter(logging.Formatter(f"{_prog()}: %(message)s"))
         log.addHandler(handler)
         log.setLevel(logging.INFO)
 
@@ -269,10 +299,12 @@ ENDING = tuple(getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasatt
 
 class CtrlC:
     """The first Ctrl-C asks research to stop after the round it is in; a second stops at
-    once, ending the model calls still running (`on_second`). A kill (SIGTERM) or a
-    closed terminal (SIGHUP) stops at once the same way: the calls run in process groups
-    of their own, so nothing else would end them. Either way the list keeps every journey
-    found, since it is saved as it grows."""
+    once. A kill (SIGTERM) or a closed terminal (SIGHUP) stops at once the same way.
+    Stopping at once ends the model calls that can be ended (`on_second`: the plan
+    backend's `claude` processes, which run in process groups of their own, so nothing
+    else would end them) and waits for none: a call through the API cannot be ended, and
+    the threads that wait for the calls do not hold the program open. Either way the list
+    keeps every journey found, since it is saved as it grows."""
 
     def __init__(self, on_second: Callable[[], None] = lambda: None) -> None:
         self.asked = False
@@ -303,5 +335,5 @@ class CtrlC:
             self._on_second()
             raise KeyboardInterrupt
         self.asked = True
-        print(f"{PROG}: stopping after this round (Ctrl-C again to stop now); "
+        print(f"{_prog()}: stopping after this round (Ctrl-C again to stop now); "
               "what was found is kept", file=sys.stderr)

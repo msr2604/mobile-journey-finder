@@ -3,6 +3,9 @@
 import json
 import os
 import signal
+import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -169,7 +172,9 @@ def test_show_without_a_list_says_where_it_looked(tmp_path: Path,
     ({"save": {}}, "'journeys' must be a list"),
 ])
 def test_show_says_a_damaged_list_in_one_line(journeys: Any, words: str, tmp_path: Path,
-                                              capsys: pytest.CaptureFixture[str]) -> None:
+                                              capsys: pytest.CaptureFixture[str],
+                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["/usr/local/bin/journey-finder"])
     (tmp_path / "book.json").write_text(json.dumps(
         {"app": "wikipedia", "platform": "android", "journeys": journeys}), encoding="utf-8")
     assert cli.main(["show", str(tmp_path)]) == 2
@@ -246,3 +251,89 @@ def test_the_backend_is_a_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert made == ["api", "plan"]
     with pytest.raises(SystemExit):
         cli.main([*args, "--backend", "local"])
+
+
+@pytest.mark.parametrize("typed", ["journey-finder", "mobile-journey-finder"])
+def test_help_version_and_messages_name_the_command_that_was_typed(
+        typed: str, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", [f"/usr/local/bin/{typed}"])
+    for args, start in ((["--version"], f"{typed} {cli.__version__}"),
+                        (["--help"], f"usage: {typed} [-h]"),
+                        (["show", "--help"], f"usage: {typed} show [-h]")):
+        with pytest.raises(SystemExit):
+            cli.main(args)
+        assert capsys.readouterr().out.startswith(start)
+    assert cli.main(["show", str(tmp_path)]) == 2
+    assert capsys.readouterr().err.startswith(f"{typed}: no journey list in")
+    run(tmp_path)
+    assert f"read it: {typed} show " in capsys.readouterr().out
+
+
+def test_help_shows_an_app_file_since_an_install_has_no_examples_folder(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    said = capsys.readouterr().out
+    assert "examples/" not in said
+    shown = said.split("APP.toml, at its shortest:\n", 1)[1].split("\n\n", 1)[0]
+    (tmp_path / "app.toml").write_text(shown, encoding="utf-8")
+    assert cli.pick_app(tmp_path / "app.toml", "").android_package == "org.wikipedia"
+    assert cli.main([str(tmp_path / "missing.toml")]) == 2
+    assert "examples/" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("signals", "code"), [
+    ((signal.SIGINT, signal.SIGINT), 130), ((signal.SIGTERM,), 143)])
+def test_stopping_at_once_does_not_wait_for_calls_that_cannot_be_ended(
+        signals: tuple[int, ...], code: int, tmp_path: Path,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    """A call through the API is not a process, so nothing ends it: a second Ctrl-C or a
+    kill leaves it behind. The threads that wait for calls do not hold the program open."""
+    started, release = threading.Event(), threading.Event()
+
+    def slow(request: Request) -> dict[str, Any]:
+        if request.web:
+            started.set()
+            release.wait(30)                          # a call that takes its time
+        return answer(request)
+
+    def stop() -> None:
+        started.wait(10)
+        for signum in signals:
+            os.kill(os.getpid(), signum)
+            time.sleep(0.3)                           # the first Ctrl-C is taken in first
+
+    threading.Thread(target=stop, daemon=True).start()
+    began = time.monotonic()
+    try:
+        exit_code, _ = run(tmp_path, "--backend", "api", llm=FakeLLM(slow))
+        waited = time.monotonic() - began
+        probes = [t for t in threading.enumerate() if t.name == "journey-probe"]
+    finally:
+        release.set()
+    assert exit_code == code
+    assert waited < 10
+    assert probes                                     # still in flight when it returned,
+    assert all(t.daemon for t in probes)              # and Python will not wait for them
+    said = capsys.readouterr().out
+    assert "stopped at once" in said
+    assert "they are billed" in said
+
+
+def test_the_cost_of_the_calls_is_shown_and_is_in_the_json(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Each reply says what it cost. On the plan backend that is what the calls would
+    cost at list prices; on the api backend it is what the key is billed."""
+    code, out = run(tmp_path / "plan", "--rounds", "1", "--parallel", "2",
+                    llm=FakeLLM(answer, cost_usd=0.25))
+    assert code == 0
+    assert ("model cost: $1.00 at API list prices (what the calls would cost; on a Claude "
+            "plan you pay the plan)") in capsys.readouterr().out   # 2 probes, repair, tidy-up
+    kept = json.loads((out / "research" / "round-01-tidy.json").read_text(encoding="utf-8"))
+    assert kept["cost_usd"] == 0.25
+    run(tmp_path / "api", "--rounds", "1", "--parallel", "2", "--backend", "api", "--json",
+        llm=FakeLLM(answer, cost_usd=0.25))
+    printed = capsys.readouterr()
+    assert "model cost: $1.00 at API list prices, billed to your API key" in printed.err
+    assert json.loads(printed.out)["cost_usd"] == 1.0

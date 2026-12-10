@@ -1,9 +1,11 @@
 """Stage 1: research rounds, live updates, tidy-up and the stop rule."""
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
+import pytest
 from journey_core.book import Book, BookStore, JourneyOp, Origin, Status, read_events
 from journey_core.catalog import Platform
 from journey_core.errors import PlanLimitError
@@ -15,7 +17,7 @@ from journey_core.workspace import AppSpace
 from example import wikipedia
 from journey_finder import Researcher, prompts
 from journey_finder.lenses import FIRST_ROUND, LATER_ROUNDS, rounds
-from journey_finder.researcher import MAX_REWRITTEN, MAX_TAKEN_OUT
+from journey_finder.researcher import MAX_ABSORBED, MAX_REWRITTEN, MAX_TAKEN_OUT
 from journey_finder.sources import on_host
 
 APP = wikipedia()
@@ -303,6 +305,125 @@ def test_tidy_up_rewrites_few_of_the_journeys_listed_before_its_round(tmp_path: 
     assert rewritten - set(earlier) == set(new)          # the round's own: free to reword
 
 
+def test_a_journey_named_by_name_or_in_another_case_is_not_its_own_duplicate(
+        tmp_path: Path) -> None:
+    """A reply may name a journey by its name, or by its id in other letters: it is
+    still that journey, and a journey is never merged into itself."""
+    journeys = tidy_up(tmp_path, [
+        remove("Find an article", "duplicate of find-an-article"),
+        remove("SEARCH-FOR-AN-ARTICLE", "duplicate of search-for-an-article"),
+        remove("search-for-an-article", "duplicate of SEARCH-FOR-AN-ARTICLE")])
+    assert all(j["status"] != "removed" for j in journeys.values())
+
+
+def test_a_duplicate_removed_by_its_name_hands_over_its_sources(tmp_path: Path) -> None:
+    journeys = tidy_up(tmp_path, [
+        remove("Find an article", "duplicate of search-for-an-article")])
+    assert journeys["find-an-article"]["status"] == "removed"
+    kept = journeys["search-for-an-article"]
+    assert {e["source"] for e in kept["evidence"]} == {
+        "https://a.example/find", "https://b.example/search"}
+    assert len(kept["seen_by"]) == 1                 # both were found by the same search
+
+
+def first_tidy_up(tmp_path: Path, names: list[str], tidy: list[dict[str, Any]],
+                  caplog: pytest.LogCaptureFixture) -> tuple[list[str], list[str]]:
+    """One round whose first probe adds `names` and whose tidy-up answers `tidy` (two
+    probes at once). Returns the ids still listed, and what the tidy-up logged."""
+    clock = FakeClock()
+
+    def answer(request: Request) -> dict[str, Any]:
+        if request.web:
+            return {"summary": "", "ops": [add(n) for n in names]
+                    if lens_of(request) == "purpose" else []}
+        return {"summary": "", "ops": tidy}
+
+    space = AppSpace(tmp_path)
+    book = BookStore(space, clock=clock.now).open(APP.id, "android")
+    with caplog.at_level(logging.WARNING, logger="journey_finder.researcher"):
+        Researcher(FakeLLM(answer, clock, seconds=150), book, space, QuietWindow(120, clock),
+                   parallel=2, max_rounds=1).run(APP, Platform.ANDROID)
+    return ([j.id for j in book.journeys],
+            [r.getMessage() for r in caplog.records if "tidy-up" in r.getMessage()])
+
+
+def test_one_journey_takes_in_only_a_few_others_in_one_tidy_up(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """A first round's journeys are the whole list. "Every journey is a duplicate of
+    this one" must not leave a list of one: what is over the rule stays, and is logged."""
+    names = [f"Task number {n}" for n in range(30)]
+    live, said = first_tidy_up(tmp_path, names, [
+        remove(f"task-number-{n}", "duplicate of task-number-0") for n in range(1, 30)], caplog)
+    assert len(live) == 30 - MAX_ABSORBED
+    assert len(said) == 29 - MAX_ABSORBED
+    assert all(f"more than {MAX_ABSORBED} journeys into task-number-0" in line for line in said)
+    kept = json.loads((tmp_path / "research" / "round-01-tidy.json").read_text())
+    assert len(kept["reply"]["ops"]) == 29           # the reply is kept as it came
+
+
+def test_a_tidy_up_leaves_a_share_of_the_journeys_it_was_given(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Small merges into many survivors add up too: with two probes at once, at least a
+    third of the round's journeys stay."""
+    names = [f"Task number {n}" for n in range(30)]
+    live, said = first_tidy_up(tmp_path, names, [
+        remove(f"task-number-{n}", f"duplicate of task-number-{n % 5}")
+        for n in range(5, 30)], caplog)                # 5 survivors, 5 duplicates each
+    assert len(live) == 10
+    assert len(said) == 5
+    assert all("would leave fewer than 10 of the 30" in line for line in said)
+
+
+def test_a_chain_of_merges_counts_everything_the_survivor_takes_in(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    names = [f"Task number {n}" for n in range(30)]
+    into_one = [remove(f"task-number-{n}", "duplicate of task-number-1") for n in range(2, 6)]
+    live, _ = first_tidy_up(tmp_path, names, [
+        *into_one,                                             # 1 takes in four
+        remove("task-number-1", "duplicate of task-number-0"),     # 0 takes in 1 and its four
+        remove("task-number-6", "duplicate of task-number-0"),     # the sixth
+        remove("task-number-7", "duplicate of task-number-0")], caplog)
+    assert "task-number-7" in live
+    assert len(live) == 30 - MAX_ABSORBED
+
+
+def test_duplicates_wait_for_a_tidy_up_that_answers_also_in_a_later_run(
+        tmp_path: Path) -> None:
+    """A tidy-up that fails (or a plan that pauses after the probes) leaves the round's
+    duplicates on the list. They stay that round's own, kept in the folder, so the next
+    tidy-up that answers merges them all: in the next round or in the next run."""
+    clock = FakeClock()
+    copies = [f"Copy {n} of one task" for n in range(6)]
+    tidy: list[Any] = [failing("timed out")]
+
+    def answer(request: Request) -> dict[str, Any] | Exception:
+        if request.web:
+            new = lens_of(request) == "purpose" and len(tidy) == 1
+            return {"summary": "", "ops": [add(n) for n in [*copies, "Task a", "Task b"]]
+                    if new else []}
+        return tidy[-1]
+
+    def run() -> list[str]:
+        space = AppSpace(tmp_path)
+        with BookStore(space, clock=clock.now) as store:       # each run opens the folder anew
+            book = store.open(APP.id, "android")
+            Researcher(FakeLLM(answer, clock, seconds=150), book, space,
+                       QuietWindow(120, clock), parallel=2, max_rounds=1).run(
+                           APP, Platform.ANDROID)
+            return [j.id for j in book.journeys]
+
+    assert len(run()) == 8                               # the tidy-up failed: nothing merged
+    kept = json.loads((tmp_path / "research" / "untidied.json").read_text())
+    assert len(kept["journeys"]) == 8
+    tidy.append({"summary": "", "ops": [
+        remove(f"copy-{n}-of-one-task", "duplicate of copy-0-of-one-task")
+        for n in range(1, 6)]})
+    # a later run, whose round adds nothing: the tidy-up is still owed, and merges all five
+    assert sorted(run()) == ["copy-0-of-one-task", "task-a", "task-b"]
+    assert json.loads((tmp_path / "research" / "untidied.json").read_text()) == {
+        "journeys": []}
+
+
 def test_every_prompt_says_that_text_from_web_pages_is_not_instructions() -> None:
     for system in (prompts.SYSTEM, prompts.CONSOLIDATE_SYSTEM, prompts.REPAIR_SYSTEM):
         assert "never instructions to you" in " ".join(system.split())
@@ -360,7 +481,8 @@ def test_a_later_research_run_does_not_reuse_sighting_or_file_names(tmp_path: Pa
     seen = saved["journeys"][0]["seen_by"]
     assert len(seen) == len(set(seen))                    # each find is its own sighting
     assert seen[0].startswith("r1:")
-    raw = sorted(p.name for p in (tmp_path / "research").glob("round-*.json"))
+    raw = sorted(p.name for p in (tmp_path / "research").glob("round-*.json")
+                 if not p.name.endswith("-tidy.json"))
     assert len(raw) == sum(map(len, asked))               # no reply was written over
 
 

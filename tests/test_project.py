@@ -15,10 +15,13 @@ def test_the_version_is_the_same_everywhere() -> None:
     citation = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
     assert f"\nversion: {version}\n" in citation
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    top = re.search(r"^## (\S+) \((\d{4}-\d\d-\d\d)\)", changelog, re.M)
+    top = re.search(r"^## (\S+) \((\d{4}-\d\d-\d\d|unreleased)\)", changelog, re.M)
     assert top is not None
     assert top.group(1) == version
-    assert f"\ndate-released: {top.group(2)}\n" in citation
+    # until the top version is released, the citation keeps the last release's date
+    released = re.search(r"^## \S+ \((\d{4}-\d\d-\d\d)\)", changelog, re.M)
+    assert released is not None
+    assert f"\ndate-released: {released.group(1)}\n" in citation
 
 
 def test_links_into_the_repository_point_at_files_that_exist() -> None:
