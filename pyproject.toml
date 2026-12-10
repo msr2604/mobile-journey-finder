@@ -23,7 +23,7 @@ classifiers = [
     "Topic :: Software Development :: Testing",
     "Topic :: Software Development :: Quality Assurance",
 ]
-dependencies = ["mobile-journey-core>=0.1,<0.2"]
+dependencies = ["mobile-journey-core>=0.1.1,<0.2"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]

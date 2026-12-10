@@ -13,7 +13,8 @@ from journey_core.llm import Request
 from journey_core.testing import FakeLLM
 
 from example import APP_TOML, wikipedia
-from journey_finder import cli, find_journeys
+from journey_finder import cli, find_journeys, finder
+from journey_finder.finder import ModelCalls
 from journey_finder.sources import SourceChecker
 
 HELP = "https://example.org/help/reading-lists"
@@ -161,6 +162,24 @@ def test_show_without_a_list_says_where_it_looked(tmp_path: Path,
     assert "no journey list in" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(("journeys", "words"), [
+    ([{"name": "Save an article"}], "journey number 1 in this list cannot be read"),
+    ([{"id": "save", "name": "Save", "status": "lost"}], "journey save in this list"),
+    (["Save an article"], "journey number 1 in this list cannot be read"),
+    ({"save": {}}, "'journeys' must be a list"),
+])
+def test_show_says_a_damaged_list_in_one_line(journeys: Any, words: str, tmp_path: Path,
+                                              capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "book.json").write_text(json.dumps(
+        {"app": "wikipedia", "platform": "android", "journeys": journeys}), encoding="utf-8")
+    assert cli.main(["show", str(tmp_path)]) == 2
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    assert printed.err.startswith(f"journey-finder: {tmp_path / 'book.json'}: ")
+    assert words in printed.err
+    assert printed.err.count("\n") == 1
+
+
 def test_the_example_app_file_is_valid() -> None:
     app = wikipedia()
     assert (app.id, app.android_package) == ("wikipedia", "org.wikipedia")
@@ -177,8 +196,53 @@ def test_a_kill_or_a_closed_terminal_ends_the_model_calls() -> None:
     assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
 
 
+def test_stop_does_not_wait_for_a_lock_its_own_thread_holds() -> None:
+    """A second Ctrl-C runs `stop` from a signal handler, which may interrupt this thread
+    inside `run` while it holds the lock: a plain lock would then wait forever."""
+    calls = ModelCalls()
+    with calls._lock:
+        assert calls._lock.acquire(blocking=False)      # the same thread may take it again
+        calls._lock.release()
+        calls.stop()
+    assert calls._stopped
+
+
+def test_stop_ends_every_call_when_the_set_changes_under_it(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = ModelCalls()
+    running: list[Any] = [object(), object(), object()]
+    calls._running.update(running)
+    ended: list[Any] = []
+
+    def end(process: Any) -> None:
+        ended.append(process)
+        calls._running.discard(process)                 # as `run` does when a call ends
+
+    monkeypatch.setattr(finder, "_end", end)
+    calls.stop()
+    assert len(ended) == len(running)
+
+
 def test_the_quick_start_app_file_is_complete(tmp_path: Path) -> None:
     readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
     block = readme.split("cat > app.toml <<'EOF'\n", 1)[1].split("EOF\n", 1)[0]
     (tmp_path / "app.toml").write_text(block, encoding="utf-8")
     assert read_catalog(tmp_path / "app.toml")[0].android_package == "org.wikipedia"
+
+
+def test_the_backend_is_a_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("JOURNEY_BACKEND", raising=False)
+    made: list[str] = []
+
+    def make(backend: str, model: str, effort: str, **more: object) -> FakeLLM:
+        made.append(backend)
+        return FakeLLM(answer)
+
+    monkeypatch.setattr(cli, "make_llm", make)
+    out = tmp_path / "found"
+    args = [str(APP_TOML), "--out", str(out), "--rounds", "1"]
+    assert cli.main([*args, "--backend", "api"], checker=SourceChecker(fetch=PAGES.get)) == 0
+    assert cli.main(args, checker=SourceChecker(fetch=PAGES.get)) == 0
+    assert made == ["api", "plan"]
+    with pytest.raises(SystemExit):
+        cli.main([*args, "--backend", "local"])

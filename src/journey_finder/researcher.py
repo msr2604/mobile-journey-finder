@@ -8,8 +8,10 @@ while research is still going). After a round, one tidy-up call merges duplicate
 It stops when QUIET_ROUNDS answered rounds in a row added nothing *and* the shared quiet rule
 (journey_core.stopping) holds: two minutes without a new journey. A round with web search
 takes minutes, longer than that window, so the window alone would stop at the first empty
-round, and one unlucky reply would end research. `MAX_ROUNDS` (answered rounds) is a
-safety valve, not a target; a round nobody answered does not count towards it.
+round, and one unlucky reply would end research. It does not stop this way before every
+lens was asked once: with few probes in a round, two quiet rounds are only two lenses.
+`MAX_ROUNDS` (answered rounds) is a safety valve, not a target; a round nobody answered
+does not count towards it.
 
 Two things make the list checkable rather than merely plausible:
 
@@ -51,8 +53,9 @@ MAX_FAILED_ROUNDS = 2            # rounds in a row with no answer at all before 
 MAX_REPAIRS = 12                 # quotes not found that one repair call may show the model
 MAX_TAKEN_OUT = 2                # journeys one probe's reply may take off the list
 MAX_REWRITTEN = 3                # listed journeys whose name, goal or steps one reply may change
-MAX_ADDED = 25                   # journeys one probe's reply may add: a page written to flood
-#                                  the list fills it no faster than this
+MAX_ADDED = 40                   # journeys one probe's reply may add: a page written to flood
+#                                  the list fills it no faster than this (real replies have
+#                                  had up to 31)
 ACTOR = "research"
 # "duplicate of <id>" as models write it: any case, the id bare or in brackets or quotes
 _DUPLICATE_OF = re.compile(r"(?i)duplicate\s+of\s*[\[<(`'\"]*\s*([\w-]+)")
@@ -90,6 +93,7 @@ class Researcher:
         self._parallel = parallel
         self._should_stop = should_stop
         self._offered: set[tuple[str, str]] = set()  # (page, quote) shown for repair once
+        self._new: set[str] = set()       # ids of the journeys the round in hand added
 
     def run(self, app: App, platform: Platform) -> ResearchResult:
         # a run after a pause goes on with the angles earlier research did not answer,
@@ -149,7 +153,9 @@ class Researcher:
             if self._should_stop():
                 stopped, ended = "stopped by a person", ASKED
                 break
-            if empty >= QUIET_ROUNDS and self._quiet.should_stop():
+            # quiet rounds end research only once every lens was asked: with one or two
+            # probes in a round, two quiet rounds are far from all of them
+            if empty >= QUIET_ROUNDS and batch >= len(plan) and self._quiet.should_stop():
                 stopped = (f"no new journey in {empty} rounds in a row "
                            f"({self._quiet.quiet_for:.0f} s; rule: {QUIET_ROUNDS} rounds "
                            f"and {self._quiet.seconds:.0f} s)")
@@ -198,6 +204,7 @@ class Researcher:
         """Run the round's probes at once; apply each one's changes as it finishes.
         Returns (new journeys, probes that answered, the lenses whose probe failed)."""
         known = self._book.journeys
+        self._new = set()
         added = answered = 0
         lost: list[Lens] = []
         limit: PlanLimitError | None = None
@@ -241,11 +248,12 @@ class Researcher:
         remove every journey"). So one reply takes at most MAX_TAKEN_OUT journeys off the
         list (a remove, or an update that says a journey needs an account): past that, a
         remove is left out and an update is applied without that part. It adds at most
-        MAX_ADDED journeys; the rest are left out (a later round may find them again). It
-        rewrites (name, goal, steps, done when) at most MAX_REWRITTEN listed journeys: past
-        that, an update keeps only its sources. A journey is found the way the book finds
-        it (by id, else by name; an add by name), so naming a journey instead of giving its
-        id counts the same.
+        MAX_ADDED new journeys; the rest are left out, each named in the log (a later round
+        may find them again). An add that repeats a listed name adds no journey and is not
+        counted. It rewrites (name, goal, steps, done when) at most MAX_REWRITTEN listed
+        journeys: past that, an update keeps only its sources. A journey is found the way
+        the book finds it (by id, else by name; an add by name), so naming a journey instead
+        of giving its id counts the same.
         `also_found` is the probe's own word and is not checked."""
         added = taken_out = rewritten = 0
         for given in parse_ops(reply.data.get("ops")):
@@ -266,13 +274,15 @@ class Researcher:
                                 "its words", actor, MAX_REWRITTEN, target.id)
                     op = replace(op, name="" if op.op == "update" else op.name, goal="",
                                  steps=(), done_when="")
-            if op.op == "add" and added >= MAX_ADDED and self._book.get(op.id) is None:
-                log.warning("%s adds more than %d journeys in one reply: %s is left out",
-                            actor, MAX_ADDED, op.id)
+            if op.op == "add" and target is None and added >= MAX_ADDED:
+                # an add has no id yet: its name says which journey was left out
+                log.warning("%s adds more than %d journeys in one reply: \"%s\" is left out",
+                            actor, MAX_ADDED, op.name)
                 continue
             event = self._book.apply(op, actor, Origin.RESEARCH, sighting)
             if event is not None and event.kind == "added":
                 added += 1
+                self._new.add(event.journey_id)
         also = reply.data.get("also_found")
         for journey_id in also if isinstance(also, list) else []:
             if isinstance(journey_id, str):
@@ -352,7 +362,13 @@ class Researcher:
                  number, len(todo), fixed, dropped)
 
     def _consolidate(self, app: App, platform: Platform, number: int) -> None:
-        """Merge duplicates the parallel probes created. Adds are ignored: tidy-up only."""
+        """Merge duplicates the parallel probes created. Adds are ignored: tidy-up only.
+
+        The list it reads was written from web pages, so its reply is held to a probe's
+        caps (see `_apply`) for every journey that was on the list before this round: it
+        takes at most MAX_TAKEN_OUT of them off it and rewrites at most MAX_REWRITTEN.
+        The journeys this round added are not counted: probes that ran at once found many
+        of them twice, and merging those is what tidy-up is for."""
         self._book.set_phase("research", f"round {number}: tidying the list", ACTOR)
         request = Request(
             system=prompts.CONSOLIDATE_SYSTEM,
@@ -363,10 +379,15 @@ class Researcher:
         except LLMError as err:           # tidy-up is best effort; research goes on
             log.warning("tidy-up after round %d failed: %s", number, err)
             return
+        taken_out = rewritten = 0
         for given in parse_ops(reply.data.get("ops")):
             op = given
             if op.op == "add":
                 continue
+            # the journey it would change, when that one was on the list before this round
+            listed = self._target(given)
+            if listed is not None and listed.id in self._new:
+                listed = None
             if op.op == "remove":
                 # tidy-up merges duplicates and nothing else: a journey leaves the list
                 # only as the duplicate of one that stays, which takes over its evidence
@@ -378,10 +399,23 @@ class Researcher:
                     log.warning("tidy-up after round %d would remove %s without a "
                                 "duplicate that stays: it stays", number, op.id)
                     continue
+                taken_out += listed is not None
+                if listed is not None and taken_out > MAX_TAKEN_OUT:
+                    log.warning("tidy-up after round %d takes more than %d journeys off the "
+                                "list that were on it before the round: %s stays", number,
+                                MAX_TAKEN_OUT, listed.id)
+                    continue
                 self._book.absorb(keep.id, op.id)
             elif op.needs_account is True:
                 # nor does tidy-up take a journey out of scope: that is a probe's finding
                 op = replace(given, needs_account=None)
+            if listed is not None and op.op != "remove" and _rewrites(op, listed):
+                rewritten += 1
+                if rewritten > MAX_REWRITTEN:
+                    log.warning("tidy-up after round %d rewrites more than %d journeys that "
+                                "were on the list before the round: %s keeps its words",
+                                number, MAX_REWRITTEN, listed.id)
+                    op = replace(op, name="", goal="", steps=(), done_when="")
             self._book.apply(op, "consolidate", Origin.RESEARCH)
 
     def _keep_raw(self, number: int, lens: Lens | str, reply: Reply) -> None:

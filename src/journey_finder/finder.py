@@ -40,7 +40,9 @@ class ModelCalls:
     its runner: it takes what `subprocess.run` takes."""
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
+        # re-entrant: `stop` runs from a signal handler, which may interrupt this thread
+        # while it holds the lock in `run`
+        self._lock = threading.RLock()
         self._running: set[subprocess.Popen[Any]] = set()
         self._stopped = False
 
@@ -69,9 +71,10 @@ class ModelCalls:
         return subprocess.CompletedProcess(args, process.returncode, out, err)
 
     def stop(self) -> None:
+        """End every call still running; one started after this ends at once."""
         with self._lock:
             self._stopped = True
-            for process in self._running:
+            for process in list(self._running):
                 _end(process)
 
 

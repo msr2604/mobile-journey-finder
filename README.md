@@ -28,7 +28,9 @@ words on it, and plain code goes and looks.
 ## Quick start 🚀
 
 You need Python 3.12+ on macOS or Linux and the [Claude Code](https://claude.com/claude-code)
-CLI, signed in to your Claude plan (`claude auth login`). No API key is used, ever.
+CLI, signed in to your Claude plan (`claude auth login`).
+Teams and CI can use an Anthropic API key instead: `pip install "mobile-journey-core[api]"`,
+put the key in `ANTHROPIC_API_KEY`, and add `--backend api` (or set `JOURNEY_BACKEND=api`).
 Windows is not tested: Ctrl-C and ending a stuck call rely on POSIX process groups.
 
 ```bash
@@ -79,7 +81,8 @@ ended); nothing already found is lost either way. Run it again on the same folde
 carries on from that list.
 
 It stops on its own when two rounds in a row bring nothing new (and two minutes have
-passed since the last new journey), or after 12 answered rounds.
+passed since the last new journey), but not before every search angle was asked once; or
+after 12 answered rounds.
 
 Exit codes, for scripts: **0** finished; **2** bad input; **3** the model did not answer
 or your Claude plan's limit was reached (run it again later: it carries on, with the
@@ -198,7 +201,11 @@ rounds on a journey list you already hold.
   leaves some out makes the estimate too high.
 - **A web page cannot wipe the list.** One reply may take at most two journeys off it
   (named by id or by name), and may rewrite the words of at most three; every change is
-  kept in `events.jsonl`. The tidy-up step only merges duplicates.
+  kept in `events.jsonl`. The tidy-up step only merges duplicates, and the same two
+  limits hold for it, for every journey that was on the list before its round. Only the
+  journeys its own round added can it merge without a limit (searches that run at once
+  find the same task several times), so the most a page can cost through tidy-up is two
+  listed journeys and that round's new ones.
 - **"Found" means the words are on the page.** It does not mean the page is right, or that
   the app still works that way. Names of buttons and screens are hints until someone walks
   the journey in the app.
@@ -243,8 +250,9 @@ sequenceDiagram
 - Cited pages are kept in `research/pages/` for 7 days, so a run soon after reuses them.
   A page past 2 MB is read only that far; a quote not in that part counts as "could not
   be read", never "not found".
-- The model runs boxed in: no tools but web search and fetch, none of your Claude settings,
-  hooks or memory, and no API keys in its environment.
+- The model runs boxed in: no tools but web search and fetch. On the default backend it
+  also gets none of your Claude settings, hooks or memory, and no API keys in its
+  environment.
 - Inside the package: [`src/journey_finder/README.md`](https://github.com/msr2604/mobile-journey-finder/blob/main/src/journey_finder/README.md).
 
 ## Similar tools

@@ -20,10 +20,10 @@ from pathlib import Path
 from types import FrameType, TracebackType
 from typing import Any, Self
 
-from journey_core.book import Checked, Journey, read_book
+from journey_core.book import Book, Checked, Journey, read_book
 from journey_core.catalog import App, Platform, find_in, read_catalog
 from journey_core.errors import ConfigError, JourneyError
-from journey_core.llm import LLM, ClaudeCodeLLM
+from journey_core.llm import BACKENDS, LLM, backend_from, make_llm
 from journey_core.workspace import AppSpace
 
 from journey_finder import __version__
@@ -78,8 +78,11 @@ def find(argv: list[str], llm: LLM | None, checker: SourceChecker | None) -> int
                         help=f"searches at once in a round (default {PARALLEL})")
     parser.add_argument("--quiet-seconds", type=_seconds, default=QUIET_SECONDS, metavar="S",
                         help=f"stop after this long with nothing new (default {QUIET_SECONDS:.0f})")
-    parser.add_argument("--model", default=MODEL,
-                        help=f"Claude Code model (default {MODEL}); uses your Claude login")
+    parser.add_argument("--model", default=MODEL, help=f"Claude model (default {MODEL})")
+    parser.add_argument("--backend", choices=BACKENDS, default=None,
+                        help="how the model is called: plan (the claude command, signed in "
+                             "with your Claude subscription) or api (your key in "
+                             "ANTHROPIC_API_KEY). Default: JOURNEY_BACKEND, else plan")
     parser.add_argument("--effort", default=EFFORT, help=f"model effort (default {EFFORT})")
     parser.add_argument("--json", action="store_true",
                         help="print the journey list as JSON (the summary goes to stderr)")
@@ -90,9 +93,11 @@ def find(argv: list[str], llm: LLM | None, checker: SourceChecker | None) -> int
     platform = pick_platform(app, args.platform)
     folder = args.out or Path("journeys") / app.id / platform.value
     calls = ModelCalls()
-    # your Claude login, never a key; each call in a process group of its own, so the
-    # first Ctrl-C reaches only this program and the searches in flight finish
-    llm = llm or ClaudeCodeLLM(args.model, args.effort, runner=calls.run)
+    # by default your Claude login, each call in a process group of its own, so the first
+    # Ctrl-C reaches only this program and the searches in flight finish; with
+    # --backend api, the Anthropic API and your key
+    llm = llm or make_llm(backend_from(args.backend), args.model, args.effort,
+                          runner=calls.run)
     out = sys.stderr if args.json else sys.stdout
     _show_progress()
     print(f"finding {app.name}'s journeys on {platform.label}; saving to {folder} "
@@ -172,6 +177,10 @@ def show(argv: list[str]) -> int:
     saved = read_book(AppSpace(folder))
     if saved is None:
         raise ConfigError(f"no journey list in {folder} (it would be {folder / 'book.json'})")
+    try:
+        Book.from_dict(saved)            # the check a run makes: says what is damaged
+    except ConfigError as err:
+        raise ConfigError(f"{folder / 'book.json'}: {err}") from err
     print(plain_words(saved))
     return 0
 

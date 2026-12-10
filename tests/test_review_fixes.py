@@ -63,7 +63,7 @@ def test_one_empty_round_does_not_end_research(tmp_path: Path) -> None:
     result = researcher(tmp_path, FakeLLM(answer, clock, seconds=300), clock).run(
         wikipedia(), Platform.ANDROID)
     assert result.journeys == 2                        # round 3 was reached
-    assert result.rounds == 5                          # then rounds 4 and 5 found nothing
+    assert result.rounds == 11                         # every angle asked once, then: stop
     assert result.ended == DONE
 
 

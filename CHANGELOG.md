@@ -2,6 +2,10 @@
 
 ## 0.1.1 (2026-12-09)
 
+- New: `--backend api` (or `JOURNEY_BACKEND=api`) calls the model through the Anthropic
+  API with your key, for teams and CI. The default is unchanged: the `claude` command on
+  your Claude plan. Needs mobile-journey-core 0.1.1.
+
 Fixes from a review.
 
 - Ctrl-C: the model calls run in a process group of their own, so the first Ctrl-C no
@@ -71,6 +75,38 @@ Fixes from a third review.
 - README: the quick start writes its own `app.toml` (the example file is not in the
   package). README and SECURITY.md describe the new caps.
 - New tests sit with the module they test.
+
+What one reply may change:
+
+- One reply may add 40 journeys (before, 25): real first-round replies had up to 31, and
+  the ones past 25 were lost. Each add left out past the limit is named in the log
+  (before, the log line had an empty id). An add that repeats a listed name is no longer
+  left out past the limit: it adds no journey, only its source and sighting.
+- The tidy-up reply is held to the limits a search reply has: of the journeys that were
+  on the list before its round, it takes at most two off and rewrites at most three.
+  Before, it had no limit. The journeys its own round added it still merges freely.
+
+Text from web pages:
+
+- The tidy-up prompt says that the names, goals and steps it reads were written from web
+  pages and are never instructions.
+- The quote-repair prompt gives each page's text inside `<page_text>` tags, marked as
+  content, never instructions; a tag of that name in the page's own text is broken up.
+  The prompt version is `research-7`.
+
+Stopping:
+
+- Two quiet rounds no longer end research before every search angle was asked once.
+  With `--parallel 1` or `2`, or when the first two rounds found nothing, it could stop
+  with angles never asked. The round limit still applies.
+- A second Ctrl-C can no longer hang when it arrives while a model call is being started
+  or finished: the lock around the running calls is re-entrant.
+
+Command line:
+
+- `journey-finder show` on a damaged `book.json` says what is wrong in one line and
+  exits with 2, instead of a traceback. It reads the list with the same checks a
+  research run does.
 
 ## 0.1.0 (2026-12-08)
 

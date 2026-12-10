@@ -11,7 +11,11 @@ written by strangers, so both steps are fenced in:
   time
 - one model reply can take at most two journeys off the list (named by id or by name) and
   rewrite the words of at most three, so a page written to steer the model cannot wipe or
-  rewrite it; every change is kept in `events.jsonl`
+  rewrite it; every change is kept in `events.jsonl`. The tidy-up reply is held to the
+  same limits for the journeys listed before its round; among the journeys its own round
+  added it may merge duplicates without a limit
+- text that came from a web page (the journey list shown to the tidy-up call, the page
+  text shown to the quote-repair call) is marked as content, never instructions
 
 ## Reporting a problem
 
