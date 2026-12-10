@@ -42,11 +42,11 @@ import socket
 import ssl
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
@@ -71,6 +71,7 @@ INLINE = frozenset(("a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn
                     "i", "kbd", "mark", "q", "s", "samp", "small", "span", "strong", "sub",
                     "sup", "time", "u", "var"))
 CACHE_DAYS = 7              # a kept copy of a page older than this is read again
+TRIES = 2                       # reads of a page that could not be read, in one run
 CUT = "\n[journey-finder: the page was longer than 2 MB; the rest was not read]"
 # elements with no content and no end tag: one that is hidden hides nothing after it
 VOID = frozenset(("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
@@ -93,7 +94,12 @@ ACTOR = "source-check"
 
 Fetch = Callable[[str], str | None]      # page text, or None when it cannot be read
 
-_TAG_NAME = re.compile(r"[a-z][a-z0-9]*")
+# a custom element's name has a hyphen (`<style-guide>`): it is not the element `style`
+_TAG_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]*)*")
+# a page that names its charset in a <meta> tag only (`<meta charset="windows-1252">`)
+_META_CHARSET = re.compile(rb"""<meta[^>]+charset\s*=\s*["']?\s*([a-z0-9_.:-]+)""", re.I)
+# not part of what a reader sees: a soft hyphen, zero-width spaces and joiners
+_INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u200b\u200c\u200d\u2060\ufeff"))
 _ATTR_VALUE = re.compile(r"=\s*(?:\"[^\"]*\"|'[^']*')")
 _HIDDEN_ATTR = re.compile(r"\shidden(?=[\s=/>])")
 _HIDDEN_STYLE = re.compile(r"\sstyle\s*=\s*[\"'][^\"']*(?:display\s*:\s*none|"
@@ -221,10 +227,10 @@ def page_text(markup: str) -> str:
         if name is None:
             continue
         if name.group() in HIDDEN:
-            close = lower.find("</" + name.group(), i)
-            if close < 0:
+            shut = re.compile(rf"</{name.group()}(?![a-z0-9-])").search(lower, i)
+            if shut is None:
                 break                        # never closed: nothing after it is text
-            end = markup.find(">", close)
+            end = markup.find(">", shut.start())
             i = n if end < 0 else end + 1
         elif name.group() not in VOID and _hides(lower[start:end + 1]):
             i = _after_element(lower, name.group(), i)
@@ -244,7 +250,7 @@ def _after_element(lower: str, name: str, start: int) -> int:
     """Where the element `name`, whose start tag ends at `start`, is closed: past its end
     tag, counting elements of the same name inside it. The end of the page if never."""
     depth = 1
-    for tag in re.compile(rf"<(/?){name}(?![a-z0-9])").finditer(lower, start):
+    for tag in re.compile(rf"<(/?){name}(?![a-z0-9-])").finditer(lower, start):
         depth += -1 if tag.group(1) else 1
         if depth == 0:
             end = lower.find(">", tag.end())
@@ -252,37 +258,59 @@ def _after_element(lower: str, name: str, start: int) -> int:
     return len(lower)
 
 
+def _meta_charset(raw: bytes) -> str:
+    """The charset a page names in a <meta> tag near its top, else UTF-8."""
+    named = _META_CHARSET.search(raw[:4096])
+    return named.group(1).decode("ascii", "replace") if named else "utf-8"
+
+
 def _words(text: str) -> list[str]:
-    return [w for w in _NOT_WORD.split(_NO_SPACES.sub(r" \1 ", text.lower())) if w]
+    """The words of `text`, lower case. Letters are compared in one form (NFKC), so an
+    accented letter written as one character or as a letter and an accent is the same,
+    and a soft hyphen or a zero-width space inside a word does not split it."""
+    text = unicodedata.normalize("NFKC", text.translate(_INVISIBLE)).lower()
+    return [w for w in _NOT_WORD.split(_NO_SPACES.sub(r" \1 ", text)) if w]
 
 
 class SourceChecker:
     def __init__(self, fetch: Fetch | None = None, cache_dir: Path | None = None,
                  workers: int = 6) -> None:
-        self._fetch = fetch or fetch_public_page
+        self._fetch = fetch
+        self._blocked: tuple[str, ...] = ()      # the app's own source hosts, from check()
         self._cache_dir = cache_dir
         self._workers = workers
         self._pages: dict[str, str | None] = {}
+        self._tries: dict[str, int] = {}         # how often each page that failed was tried
 
     def check(self, book: Book, blocked: tuple[str, ...] = ()) -> int:
-        """Check every cited page not checked yet. Returns how many were checked.
+        """Check every cited page not checked yet, and try again a page that could not be
+        read (down for a moment), up to TRIES times in all in this checker's life: one in
+        each later round, and again in a later run. Returns how many were checked.
 
         A page on a host research never reads (BLOCKED_DOMAINS, and `blocked`: the app's own
         source hosts) is not opened at all; its evidence is marked blocked."""
         hosts = (*BLOCKED_DOMAINS, *blocked)
-        todo = {e.source for j in book.journeys for e in j.evidence
-                if e.source and e.checked is Checked.NOT_CHECKED}
-        fresh = [url for url in todo if url not in self._pages and not on_host(url, hosts)]
-        if fresh:
-            with ThreadPoolExecutor(max_workers=self._workers) as pool:
-                for url, text in zip(fresh, pool.map(self._load, fresh), strict=True):
-                    self._pages[url] = text
+        self._blocked = tuple(blocked)
+        again = {e.source for j in book.journeys for e in j.evidence
+                 if e.source and e.checked is Checked.UNREACHABLE
+                 and self._pages.get(e.source) is None
+                 and self._tries.get(e.source, 0) < TRIES and not on_host(e.source, hosts)}
+        todo = again | {e.source for j in book.journeys for e in j.evidence
+                        if e.source and e.checked is Checked.NOT_CHECKED}
+        fresh = [url for url in todo
+                 if (url not in self._pages or url in again) and not on_host(url, hosts)]
+        for url, text in zip(fresh, _read_all(self._load, fresh, self._workers), strict=True):
+            self._pages[url] = text
+            if text is None:
+                self._tries[url] = self._tries.get(url, 0) + 1
+        open_to = (Checked.NOT_CHECKED, Checked.UNREACHABLE)
         for journey in book.journeys:
             # by page and quote: two quotes from one page can have different verdicts
             results = {(e.source, e.quote): self._verdict(e.quote, self._pages.get(e.source),
                                                           on_host(e.source, hosts))
                        for e in journey.evidence
-                       if e.source in todo and e.checked is Checked.NOT_CHECKED}
+                       if e.source in todo and e.checked in open_to
+                       and (e.checked is Checked.NOT_CHECKED or e.source in again)}
             if results:
                 book.set_checks(journey.id, results, ACTOR)
         return len(todo)
@@ -316,7 +344,8 @@ class SourceChecker:
                 return cached.read_text(encoding="utf-8")
         except (OSError, ValueError) as err:
             log.debug("source check could not read its copy of %s: %s", url, err)
-        text = _in_time(self._fetch, url, PAGE_SECONDS)
+        text = _in_time(self._fetch or partial(fetch_public_page, blocked=self._blocked),
+                        url, PAGE_SECONDS)
         try:
             if text is not None and cached is not None:
                 cached.parent.mkdir(parents=True, exist_ok=True)
@@ -336,6 +365,32 @@ class SourceChecker:
 
 
 # ---- fetching -------------------------------------------------------------------------
+
+def _read_all(load: Fetch, urls: list[str], workers: int) -> list[str | None]:
+    """`load` of each url, read by `workers` threads at a time. The threads are daemons and
+    the caller waits in short steps, so a second Ctrl-C ends the program at once: it does
+    not wait for pages still being read (up to PAGE_SECONDS each)."""
+    out: list[str | None] = [None] * len(urls)
+    todo = iter(range(len(urls)))
+    lock = threading.Lock()
+
+    def work() -> None:
+        while True:
+            with lock:
+                i = next(todo, None)
+            if i is None:
+                return
+            out[i] = load(urls[i])
+
+    threads = [threading.Thread(target=work, name="journey-source-check", daemon=True)
+               for _ in range(max(1, min(workers, len(urls))))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        while thread.is_alive():
+            thread.join(0.2)
+    return out
+
 
 def _in_time(fetch: Fetch, url: str, seconds: float) -> str | None:
     """What `fetch(url)` gives, or None when it fails or has not answered after `seconds`.
@@ -465,12 +520,13 @@ def _opener(address: str) -> urllib.request.OpenerDirector:
                                        _PinnedHTTP(address), _PinnedHTTPS(address))
 
 
-def _address_to_read(url: str) -> str | None:
+def _address_to_read(url: str, blocked: tuple[str, ...] = ()) -> str | None:
     """The checked address to connect to for `url`, or None when it must not be read."""
     parts = urlsplit(url)
-    # a redirect to a code host is not followed either
+    # a redirect to a code host (or to the app's own source host, `blocked`) is not
+    # followed either
     if (parts.scheme not in ("http", "https") or not parts.hostname
-            or on_host(url, BLOCKED_DOMAINS)):
+            or on_host(url, (*BLOCKED_DOMAINS, *blocked))):
         return None
     return public_address(parts.hostname)
 
@@ -479,14 +535,14 @@ Send = Callable[[urllib.request.Request, str], "urllib.request._UrlopenRet"]
 
 
 def _open(url: str, send: Send | None = None, robots: Callable[[str], bool] | None = None,
-          ) -> "urllib.request._UrlopenRet":
+          blocked: tuple[str, ...] = ()) -> "urllib.request._UrlopenRet":
     """Open `url`, following at most MAX_HOPS redirects. Every address, the first and each
     one a redirect names, must be a public web address, and one `robots` allows (when
     given), before a request goes to it; `send` connects to the address that was checked."""
     send = send or (lambda request, address: _opener(address).open(request,
                                                                    timeout=TIMEOUT_S))
     for _ in range(MAX_HOPS + 1):
-        address = _address_to_read(url)
+        address = _address_to_read(url, blocked)
         if address is None:
             raise ValueError("not a public web address")
         if robots is not None and not robots(url):
@@ -533,20 +589,20 @@ def _read_robots(root: str) -> RobotFileParser:
     return parser
 
 
-def fetch_public_page(url: str) -> str | None:
+def fetch_public_page(url: str, blocked: tuple[str, ...] = ()) -> str | None:
     """The text of a public web page, or None when it must not or cannot be read. The
     first address and every one a redirect names are held to the same rules, robots.txt
-    included."""
+    included, and none may be on a host in `blocked` (the app's own source hosts)."""
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         return None
     try:
-        with _open(url, robots=_allowed_by_robots) as response:
+        with _open(url, robots=_allowed_by_robots, blocked=blocked) as response:
             kind = response.headers.get_content_type()
             if not (kind.startswith("text/") or kind.endswith(("json", "xml"))):
                 return None
             raw = response.read(MAX_BYTES + 1)
-            charset = response.headers.get_content_charset() or "utf-8"
+            charset = response.headers.get_content_charset() or _meta_charset(raw)
     except (urllib.error.URLError, OSError, ValueError):
         return None
     cut = len(raw) > MAX_BYTES

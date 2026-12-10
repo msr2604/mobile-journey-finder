@@ -1,12 +1,14 @@
 """The `journey-finder` command, with a stand-in model and stand-in web pages."""
 
 import json
+import os
+import signal
 from pathlib import Path
 from typing import Any
 
 import pytest
 from journey_core.book import Checked, Journey
-from journey_core.catalog import Platform
+from journey_core.catalog import Platform, read_catalog
 from journey_core.llm import Request
 from journey_core.testing import FakeLLM
 
@@ -128,7 +130,7 @@ def test_a_second_ctrl_c_stops_at_once_and_still_reports_what_was_kept(
     assert code == 130
     said = capsys.readouterr().out
     assert "2 journeys found" in said
-    assert "stopped by Ctrl-C" in said
+    assert "stopped at once (Ctrl-C" in said
 
 
 @pytest.mark.parametrize(("args", "words"), [
@@ -163,3 +165,20 @@ def test_the_example_app_file_is_valid() -> None:
     app = wikipedia()
     assert (app.id, app.android_package) == ("wikipedia", "org.wikipedia")
     assert app.sites
+
+
+def test_a_kill_or_a_closed_terminal_ends_the_model_calls() -> None:
+    ended: list[bool] = []
+    with cli.CtrlC(lambda: ended.append(True)) as ctrl_c, \
+            pytest.raises(KeyboardInterrupt):
+        os.kill(os.getpid(), signal.SIGTERM)        # the handler raises before the next line
+    assert ended == [True]
+    assert ctrl_c.ended_by == signal.SIGTERM
+    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+
+
+def test_the_quick_start_app_file_is_complete(tmp_path: Path) -> None:
+    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    block = readme.split("cat > app.toml <<'EOF'\n", 1)[1].split("EOF\n", 1)[0]
+    (tmp_path / "app.toml").write_text(block, encoding="utf-8")
+    assert read_catalog(tmp_path / "app.toml")[0].android_package == "org.wikipedia"

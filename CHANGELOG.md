@@ -46,6 +46,32 @@ From a second review:
 - The model-call runner takes `check=` as `subprocess.run` does, not passing it to `Popen`.
 - README: macOS and Linux only (Windows untested); how long page copies are kept.
 
+Fixes from a third review.
+
+- The cap on what one reply may take off the list finds a journey as the book does: by
+  id, else by name, and an `add` by its name. Naming journeys instead of giving ids, or
+  adding them again as "needs an account", no longer gets past it.
+- One reply may rewrite the words (name, goal, steps, end) of at most three listed
+  journeys; past that an update keeps only its sources and importance.
+- A kill (SIGTERM) or a closed terminal (SIGHUP) ends the model calls still running, as
+  a second Ctrl-C does; the exit code is 143 or 129.
+- A page that could not be read is tried again: once more in a later round, and again
+  in a later run.
+- A run after a pause goes on with the search angles it has not run yet, instead of
+  starting again from the first.
+- Quotes: a page that names its charset only in a `<meta>` tag is read in it; letters
+  are compared in one Unicode form (NFKC), and a soft hyphen or zero-width space no
+  longer breaks a word.
+- A custom element named like `<style-guide>` or `<template-x>` is text, not a style.
+- A redirect to the app's own source host is not followed.
+- A second Ctrl-C during the source check stops at once: pages are read in daemon
+  threads, so none holds the program open.
+- The estimate is Chao2 ("found by k of m searches"), with its m correction; no estimate
+  is given when no journey was found twice. `chao1` stays as an alias.
+- README: the quick start writes its own `app.toml` (the example file is not in the
+  package). README and SECURITY.md describe the new caps.
+- New tests sit with the module they test.
+
 ## 0.1.0 (2026-12-08)
 
 First public version, created by Mayuresh Raut. It began as the research part of

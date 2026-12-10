@@ -9,8 +9,9 @@ written by strangers, so both steps are fenced in:
 - the quote check reads only public `http(s)` addresses (no local, private or
   carrier-shared ones, on every redirect hop too), respects robots.txt, and caps size and
   time
-- one model reply can take at most two journeys off the list, so a page written to steer
-  the model cannot wipe it
+- one model reply can take at most two journeys off the list (named by id or by name) and
+  rewrite the words of at most three, so a page written to steer the model cannot wipe or
+  rewrite it; every change is kept in `events.jsonl`
 
 ## Reporting a problem
 

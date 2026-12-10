@@ -30,6 +30,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
 
 from journey_core.book import Book, Checked, Journey, JourneyOp, Origin, parse_ops, write_json
+from journey_core.book.model import name_key
 from journey_core.book.ops import MAX_QUOTE
 from journey_core.catalog import App, Platform
 from journey_core.errors import LLMError, PlanLimitError
@@ -38,7 +39,7 @@ from journey_core.stopping import QuietWindow
 from journey_core.workspace import AppSpace
 
 from journey_finder import prompts
-from journey_finder.estimate import Estimate, chao1
+from journey_finder.estimate import Estimate, chao2
 from journey_finder.lenses import GAP, Lens, rounds
 from journey_finder.sources import SourceChecker, nearest_passage, quote_on_page
 
@@ -49,13 +50,14 @@ QUIET_ROUNDS = 2                 # answered rounds in a row with nothing new bef
 MAX_FAILED_ROUNDS = 2            # rounds in a row with no answer at all before giving up
 MAX_REPAIRS = 12                 # quotes not found that one repair call may show the model
 MAX_TAKEN_OUT = 2                # journeys one probe's reply may take off the list
+MAX_REWRITTEN = 3                # listed journeys whose name, goal or steps one reply may change
 MAX_ADDED = 25                   # journeys one probe's reply may add: a page written to flood
 #                                  the list fills it no faster than this
 ACTOR = "research"
 # "duplicate of <id>" as models write it: any case, the id bare or in brackets or quotes
 _DUPLICATE_OF = re.compile(r"(?i)duplicate\s+of\s*[\[<(`'\"]*\s*([\w-]+)")
 _ROUND = re.compile(r"^r(\d+):")
-_RAW = re.compile(r"^round-(\d+)-")
+_RAW = re.compile(r"^round-(\d+)-(.+)\.json$")
 
 
 # why research ended, for a program to read (`stopped` says it in words)
@@ -90,7 +92,9 @@ class Researcher:
         self._offered: set[tuple[str, str]] = set()  # (page, quote) shown for repair once
 
     def run(self, app: App, platform: Platform) -> ResearchResult:
-        plan = rounds(self._parallel)
+        # a run after a pause goes on with the angles earlier research did not answer,
+        # rather than searching the same angles again from the top
+        plan = rounds(self._parallel, skip=self._angles_so_far())
         probes = 0
         stopped, ended = f"round limit reached ({self._max_rounds})", DONE
         number = batch = failed = ran = empty = 0
@@ -174,9 +178,19 @@ class Researcher:
                 if (m := _RAW.match(p.name))]
         return max([0, *seen, *kept])
 
+    def _angles_so_far(self) -> set[str]:
+        """The angles (lens keys) earlier research got an answer for: from the reply files
+        it kept, one for each answered search."""
+        folder = self._space.research
+        return {m.group(2) for p in (folder.iterdir() if folder.is_dir() else ())
+                if (m := _RAW.match(p.name))}
+
     def estimate(self) -> Estimate | None:
-        return chao1(len(j.seen_by) for j in self._book.journeys
-                     if j.origin is Origin.RESEARCH)
+        folder = self._space.research
+        searches = sum(1 for p in (folder.iterdir() if folder.is_dir() else ())
+                       if (m := _RAW.match(p.name)) and m.group(2) != "repair")
+        return chao2((len(j.seen_by) for j in self._book.journeys
+                      if j.origin is Origin.RESEARCH), searches)
 
     # ---- one round -----------------------------------------------------------------
     def _round(self, app: App, platform: Platform, number: int,
@@ -227,19 +241,31 @@ class Researcher:
         remove every journey"). So one reply takes at most MAX_TAKEN_OUT journeys off the
         list (a remove, or an update that says a journey needs an account): past that, a
         remove is left out and an update is applied without that part. It adds at most
-        MAX_ADDED journeys; the rest are left out (a later round may find them again).
+        MAX_ADDED journeys; the rest are left out (a later round may find them again). It
+        rewrites (name, goal, steps, done when) at most MAX_REWRITTEN listed journeys: past
+        that, an update keeps only its sources. A journey is found the way the book finds
+        it (by id, else by name; an add by name), so naming a journey instead of giving its
+        id counts the same.
         `also_found` is the probe's own word and is not checked."""
-        added = taken_out = 0
+        added = taken_out = rewritten = 0
         for given in parse_ops(reply.data.get("ops")):
             op = given
-            if self._takes_out(given):
+            target = self._target(given)
+            if self._takes_out(given, target):
                 taken_out += 1
                 if taken_out > MAX_TAKEN_OUT:
                     log.warning("%s takes more than %d journeys off the list in one reply: "
-                                "%s stays", actor, MAX_TAKEN_OUT, given.id)
+                                "%s stays", actor, MAX_TAKEN_OUT, given.id or given.name)
                     if given.op == "remove":
                         continue
-                    op = replace(given, needs_account=None)
+                    op = replace(op, needs_account=None)
+            if target is not None and op.op != "remove" and _rewrites(op, target):
+                rewritten += 1
+                if rewritten > MAX_REWRITTEN:
+                    log.warning("%s rewrites more than %d journeys in one reply: %s keeps "
+                                "its words", actor, MAX_REWRITTEN, target.id)
+                    op = replace(op, name="" if op.op == "update" else op.name, goal="",
+                                 steps=(), done_when="")
             if op.op == "add" and added >= MAX_ADDED and self._book.get(op.id) is None:
                 log.warning("%s adds more than %d journeys in one reply: %s is left out",
                             actor, MAX_ADDED, op.id)
@@ -253,10 +279,21 @@ class Researcher:
                 self._book.mark_seen(journey_id, sighting)
         return added
 
-    def _takes_out(self, op: JourneyOp) -> bool:
-        """Would `op` take a journey that is on the list off it?"""
-        journey = self._book.get(op.id) if op.op in ("update", "remove") else None
-        if journey is None or not journey.status.live:
+    def _target(self, op: JourneyOp) -> Journey | None:
+        """The listed journey `op` would change, found as the book finds it: an add by its
+        name; an update or a remove by id, else by name."""
+        live = [j for j in self._book.journeys if j.status.live]
+        if op.op != "add":
+            found = self._book.get(op.id)
+            if found is not None:
+                return found if found.status.live else None
+        key = name_key(op.name if op.op == "add" else op.id)
+        return next((j for j in live if name_key(j.name) == key), None)
+
+    @staticmethod
+    def _takes_out(op: JourneyOp, journey: Journey | None) -> bool:
+        """Would `op` take `journey`, which is on the list, off it?"""
+        if journey is None:
             return False
         return op.op == "remove" or (op.needs_account is True and not journey.needs_account)
 
@@ -360,3 +397,11 @@ def _estimated(estimate: Estimate | None) -> str:
     if estimate is None:
         return ""
     return f"; found {estimate.found} of an estimated {estimate.estimated:.0f} journeys"
+
+
+def _rewrites(op: JourneyOp, journey: Journey) -> bool:
+    """Does `op` change the words of `journey`: its name, goal, steps or end?"""
+    return bool((op.op == "update" and op.name and name_key(op.name) != name_key(journey.name))
+                or (op.goal and op.goal != journey.goal)
+                or (op.steps and tuple(op.steps) != tuple(journey.steps))
+                or (op.done_when and op.done_when != journey.done_when))

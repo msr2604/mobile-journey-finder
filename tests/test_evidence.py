@@ -2,6 +2,7 @@
 and an estimate of how many journeys were missed."""
 
 import email.message
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -18,7 +19,7 @@ from journey_core.workspace import AppSpace
 
 from example import wikipedia
 from journey_finder import Researcher, prompts, researcher, sources
-from journey_finder.estimate import chao1
+from journey_finder.estimate import chao2
 from journey_finder.lenses import FIRST_ROUND
 from journey_finder.sources import (
     SourceChecker,
@@ -99,6 +100,8 @@ def test_every_cited_page_is_opened_once_and_the_verdict_is_recorded(tmp_path: P
     assert sum(1 for e in saved.evidence if e.checked is Checked.FOUND) == 1
     assert len(opened) == 3
     assert opened.count("https://help.example/lists") == 1      # two journeys, one fetch
+    assert checker.check(book) == 1                              # the page that failed, again
+    assert opened.count("https://gone.example/404") == 2
     assert checker.check(book) == 0                              # nothing left to check
     assert len(list(tmp_path.glob("*.txt"))) == 2                # page text kept for audit
 
@@ -159,17 +162,19 @@ def test_merging_a_duplicate_keeps_its_sightings_and_sources() -> None:
 
 
 def test_the_estimate_rises_with_journeys_found_only_once() -> None:
-    everything_found_often = chao1([3, 4, 2, 5])
+    everything_found_often = chao2([3, 4, 2, 5], searches=8)
     assert everything_found_often is not None
     assert everything_found_often.estimated == 4                  # nothing suggests a miss
-    many_singletons = chao1([1, 1, 1, 1, 2, 2, 3])
+    many_singletons = chao2([1, 1, 1, 1, 2, 2, 3], searches=8)
     assert many_singletons is not None
     assert (many_singletons.once, many_singletons.twice) == (4, 2)
-    assert many_singletons.estimated == 7 + 4 * 4 / (2 * 2)       # 11: about 4 more to find
-    assert round(many_singletons.share, 2) == 0.64
-    assert chao1([1, 1, 1]).estimated == 3 + 3 * 2 / 2            # type: ignore[union-attr]
-    assert chao1([]) is None
-    assert chao1([0, 0]) is None                                  # older research: no record
+    assert many_singletons.estimated == 7 + 7 / 8 * 4 * 4 / (2 * 2)   # 10.5
+    assert round(many_singletons.share, 2) == 0.67
+    assert chao2([1, 1, 3], searches=4).estimated == 3 + 3 / 4 * 2 * 1 / 2  # type: ignore[union-attr]
+    assert chao2([], searches=4) is None
+    assert chao2([0, 0], searches=4) is None                      # older research: no record
+    # every journey found once (a one-round run): nothing to go on, so no estimate
+    assert chao2([1] * 20, searches=4) is None
 
 
 def test_research_records_sightings_checks_sources_and_reports_the_estimate(
@@ -560,3 +565,106 @@ def test_one_probe_reply_takes_at_most_two_journeys_off_the_list(tmp_path: Path)
 ])
 def test_a_copy_of_a_code_host_page_is_blocked_by_its_address(url: str, blocked: bool) -> None:
     assert sources.on_host(url, prompts.BLOCKED_DOMAINS) is blocked
+
+
+def probe_on(book: Book, tmp_path: Path) -> Researcher:
+    clock = FakeClock()
+    return Researcher(FakeLLM(lambda r: {}, clock), book, AppSpace(tmp_path),
+                      QuietWindow(120, clock))
+
+
+def test_naming_journeys_instead_of_giving_ids_takes_no_more_off_the_list(
+        tmp_path: Path) -> None:
+    names = [f"Task {n}" for n in "abcdefgh"]
+    book = book_with(*(add(n) for n in names))
+    reply = Reply({"ops": [{"op": "remove", "id": n, "reason": "the app is gone"}
+                           for n in names]})
+    probe_on(book, tmp_path)._apply(reply, "r1:purpose", "r1:purpose")
+    assert sum(j.status.live for j in book.journeys) == len(names) - researcher.MAX_TAKEN_OUT
+
+
+def test_an_add_that_repeats_a_name_puts_no_more_out_of_scope(tmp_path: Path) -> None:
+    names = [f"Task {n}" for n in "abcdefgh"]
+    book = book_with(*(add(n) for n in names))
+    reply = Reply({"ops": [add(n, needs_account=True) for n in names]})
+    probe_on(book, tmp_path)._apply(reply, "r1:purpose", "r1:purpose")
+    assert sum(j.needs_account for j in book.journeys) == researcher.MAX_TAKEN_OUT
+
+
+def test_one_reply_rewrites_the_words_of_a_few_journeys_at_most(tmp_path: Path) -> None:
+    names = [f"Task {n}" for n in "abcdefgh"]
+    book = book_with(*(add(n) for n in names))
+    reply = Reply({"ops": [{"op": "update", "id": j.id, "goal": "send money abroad",
+                            "steps": ["open the wallet", "pay"], "importance": 0.9}
+                           for j in book.journeys]})
+    probe_on(book, tmp_path)._apply(reply, "r1:purpose", "r1:purpose")
+    rewritten = [j for j in book.journeys if j.goal == "send money abroad"]
+    assert len(rewritten) == researcher.MAX_REWRITTEN
+    assert {j.importance for j in book.journeys} == {0.9}        # the rest of each update
+
+
+def test_a_page_that_failed_is_read_again_by_a_later_run(tmp_path: Path) -> None:
+    book = book_with(add("Save an article", [source("https://help.example/lists",
+                                                    "Tap the bookmark icon to save an article")]))
+    SourceChecker(fetch=lambda url: None).check(book)
+    saved = book.get("save-an-article")
+    assert saved is not None
+    assert saved.evidence[0].checked is Checked.UNREACHABLE
+    SourceChecker(fetch=lambda url: page_text(PAGE)).check(book)   # the page is back
+    saved = book.get("save-an-article")
+    assert saved is not None
+    assert saved.evidence[0].checked is Checked.FOUND
+
+
+@pytest.mark.parametrize("quote", [
+    "Saved articles are available offline",
+    "Saved articles are avail­able offline",                   # a soft hyphen
+])
+def test_a_quote_is_found_however_the_page_writes_its_letters(quote: str) -> None:
+    assert quote_on_page(quote, page_text(PAGE))
+    composed = "Les articles enregistrés sont disponibles hors ligne"
+    decomposed = "Les articles enregistrés sont disponibles hors ligne"
+    assert quote_on_page(composed, f"<p>{decomposed}</p>")
+    assert quote_on_page(decomposed, composed)
+
+
+def test_a_page_that_names_its_charset_in_a_meta_tag_is_read_in_it() -> None:
+    raw = ('<meta charset="windows-1252"><p>Les articles enregistrés sont là</p>'
+           .encode("cp1252"))
+    assert sources._meta_charset(raw) == "windows-1252"
+    assert "enregistrés" in raw.decode(sources._meta_charset(raw))
+    assert sources._meta_charset(b"<p>no meta</p>") == "utf-8"
+
+
+def test_a_custom_element_named_like_style_is_text() -> None:
+    text = page_text("<style-guide>Tap the bookmark icon</style-guide>"
+                     "<template-x>to save an article</template-x><style>p{}</style>")
+    assert quote_on_page("Tap the bookmark icon to save an article", text)
+    assert "p{}" not in text
+
+
+def test_a_redirect_to_the_apps_own_source_host_is_not_followed(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sources, "public_address", lambda host: "93.184.215.14")
+    asked: list[str] = []
+
+    def send(request: urllib.request.Request, address: str) -> Any:
+        asked.append(request.full_url)
+        raise urllib.error.HTTPError(request.full_url, 302, "Found",
+                                     {"Location": "https://git.acme.example/app"},  # type: ignore[arg-type]
+                                     None)
+
+    with pytest.raises(ValueError, match="public"):
+        sources._open("https://blog.example/post", send, blocked=("git.acme.example",))
+    assert asked == ["https://blog.example/post"]
+
+
+def test_pages_are_read_in_threads_that_do_not_hold_the_program_open() -> None:
+    daemon: list[bool] = []
+
+    def load(url: str) -> str:
+        daemon.append(threading.current_thread().daemon)
+        return url
+
+    assert sources._read_all(load, ["a", "b", "c"], 2) == ["a", "b", "c"]
+    assert daemon == [True, True, True]

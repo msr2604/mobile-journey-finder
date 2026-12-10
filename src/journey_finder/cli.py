@@ -34,7 +34,8 @@ from journey_finder.sources import SourceChecker
 PROG = "journey-finder"
 # exit codes: 0 done (nothing new turned up, or the round limit); 2 bad input; 3 the model
 # did not answer or the Claude plan's limit was reached (run it again later: it carries
-# on); 130 stopped by Ctrl-C, after the round or at once
+# on); 130 stopped by Ctrl-C, after the round or at once; 143 or 129 a kill (SIGTERM)
+# or a closed terminal (SIGHUP), which end the model calls too
 EXIT = {ASKED: 130, PAUSED: 3, NO_ANSWER: 3}
 CHECKED_WORDS = {Checked.FOUND: "found on the page", Checked.NOT_FOUND: "NOT found on the page",
                  Checked.UNREACHABLE: "page could not be read",
@@ -108,7 +109,9 @@ def find(argv: list[str], llm: LLM | None, checker: SourceChecker | None) -> int
     print(summary(saved, result, folder), file=out)
     if args.json:
         print(json.dumps(saved, indent=1, ensure_ascii=False))
-    return 130 if result is None else EXIT.get(result.ended, 0)
+    if result is None:
+        return 128 + (ctrl_c.ended_by or signal.SIGINT)
+    return EXIT.get(result.ended, 0)
 
 
 def pick_app(path: Path, key: str) -> App:
@@ -151,7 +154,8 @@ def summary(saved: dict[str, Any], result: ResearchResult | None, folder: Path) 
                          f"(an estimate of about {e.estimated:.0f} in all, from how often "
                          f"each was found; a rough guide, not a count)")
     else:
-        lines.append("stopped by Ctrl-C: every journey found so far is kept")
+        lines.append("stopped at once (Ctrl-C, or the program was ended): every journey "
+                     "found so far is kept")
     lines.append(f"read it: {PROG} show {folder}")
     return "\n".join(lines)
 
@@ -249,25 +253,41 @@ def _show_progress() -> None:
         log.setLevel(logging.INFO)
 
 
+# a kill or a closed terminal: stop at once, as a second Ctrl-C does (a SIGKILL cannot be
+# caught, so only it leaves calls running)
+ENDING = tuple(getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name))
+
+
 class CtrlC:
     """The first Ctrl-C asks research to stop after the round it is in; a second stops at
-    once, ending the model calls still running (`on_second`). Either way the list keeps
-    every journey found, since it is saved as it grows."""
+    once, ending the model calls still running (`on_second`). A kill (SIGTERM) or a
+    closed terminal (SIGHUP) stops at once the same way: the calls run in process groups
+    of their own, so nothing else would end them. Either way the list keeps every journey
+    found, since it is saved as it grows."""
 
     def __init__(self, on_second: Callable[[], None] = lambda: None) -> None:
         self.asked = False
+        self.ended_by = 0                        # the signal that stopped it at once, if any
         self._on_second = on_second
-        self._before: Any = None
+        self._before: dict[int, Any] = {}
 
     def __enter__(self) -> Self:
         if threading.current_thread() is threading.main_thread():
-            self._before = signal.signal(signal.SIGINT, self._on_ctrl_c)
+            self._before[signal.SIGINT] = signal.signal(signal.SIGINT, self._on_ctrl_c)
+            for signum in ENDING:
+                self._before[signum] = signal.signal(signum, self._on_end)
         return self
 
     def __exit__(self, kind: type[BaseException] | None, err: BaseException | None,
                  trace: TracebackType | None) -> None:
-        if self._before is not None:
-            signal.signal(signal.SIGINT, self._before)
+        for signum, before in self._before.items():
+            signal.signal(signum, before)
+        self._before.clear()
+
+    def _on_end(self, signum: int, frame: FrameType | None) -> None:
+        self.ended_by = signum
+        self._on_second()
+        raise KeyboardInterrupt
 
     def _on_ctrl_c(self, signum: int, frame: FrameType | None) -> None:
         if self.asked:

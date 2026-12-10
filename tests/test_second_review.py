@@ -170,7 +170,7 @@ class Response:
 
 
 def test_an_unknown_charset_is_read_as_utf8(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sources, "_open", lambda url, robots=None: Response(
+    monkeypatch.setattr(sources, "_open", lambda url, robots=None, blocked=(): Response(
         b"<p>Saved articles are available offline</p>", "x-made-up"))
     assert fetch_public_page("https://help.example/lists") == \
         " Saved articles are available offline "
@@ -178,7 +178,8 @@ def test_an_unknown_charset_is_read_as_utf8(monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_a_page_cut_at_the_size_limit_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
     body = b"<p>" + b"word " * (MAX_BYTES // 5 + 100) + b"</p>"
-    monkeypatch.setattr(sources, "_open", lambda url, robots=None: Response(body, "utf-8"))
+    monkeypatch.setattr(sources, "_open",
+                        lambda url, robots=None, blocked=(): Response(body, "utf-8"))
     text = fetch_public_page("https://help.example/long")
     assert text is not None
     assert text.endswith(CUT)

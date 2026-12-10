@@ -256,25 +256,27 @@ def test_tidy_up_removes_nothing_but_a_named_duplicate(tmp_path: Path) -> None:
 
 def test_a_later_research_run_does_not_reuse_sighting_or_file_names(tmp_path: Path) -> None:
     clock = FakeClock()
-    calls = {"n": 0}
+    asked: list[list[str]] = []
 
     def answer(request: Request) -> dict[str, Any]:
         if not request.web:
             return {"summary": "", "ops": []}
-        calls["n"] += 1
-        return {"summary": "", "ops": [add("Search and read")] if lens_of(request) == "purpose"
-                else []}
+        asked[-1].append(lens_of(request))
+        return {"summary": "", "ops": [add("Search and read")]
+                if lens_of(request) in ("purpose", "gaps") else []}
 
     for _ in range(2):
+        asked.append([])
         researcher(tmp_path, FakeLLM(answer, clock, seconds=150), clock).run(
             APP, Platform.ANDROID)
+    assert "purpose" in asked[0]
+    assert "purpose" not in asked[1]                      # an answered angle is not repeated
     saved = json.loads((tmp_path / "book.json").read_text())
     seen = saved["journeys"][0]["seen_by"]
-    assert len(seen) == len(set(seen)) == 2               # each run's find is its own sighting
+    assert len(seen) == len(set(seen))                    # each find is its own sighting
     assert seen[0].startswith("r1:")
-    assert not seen[1].startswith("r1:")
     raw = sorted(p.name for p in (tmp_path / "research").glob("round-*.json"))
-    assert len(raw) == calls["n"]                         # no reply was written over
+    assert len(raw) == sum(map(len, asked))               # no reply was written over
 
 
 def test_the_first_round_reads_the_makers_own_feature_lists_never_its_code_or_strings() -> None:

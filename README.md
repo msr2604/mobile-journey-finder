@@ -34,8 +34,17 @@ Windows is not tested: Ctrl-C and ending a stuck call rely on POSIX process grou
 ```bash
 pip install mobile-journey-finder
 
-journey-finder examples/app.toml          # Wikipedia, on Android
+cat > app.toml <<'EOF'
+[[app]]
+id = "wikipedia"
+name = "Wikipedia"
+android_package = "org.wikipedia"
+EOF
+journey-finder app.toml                   # Wikipedia, on Android
 ```
+
+The repository's [`examples/app.toml`](https://github.com/msr2604/mobile-journey-finder/blob/main/examples/app.toml)
+shows every field.
 
 It prints what each round found, then a short summary:
 
@@ -73,8 +82,9 @@ It stops on its own when two rounds in a row bring nothing new (and two minutes 
 passed since the last new journey), or after 12 answered rounds.
 
 Exit codes, for scripts: **0** finished; **2** bad input; **3** the model did not answer
-or your Claude plan's limit was reached (run it again later: it carries on); **130**
-stopped by Ctrl-C.
+or your Claude plan's limit was reached (run it again later: it carries on, with the
+search angles it has not run yet); **130** stopped by Ctrl-C; **143** or **129** ended by
+a kill or a closed terminal. Either way the model calls still running are ended too.
 
 ## What goes in: `app.toml`
 
@@ -182,11 +192,13 @@ rounds on a journey list you already hold.
   download sites are blocked from search and from page reads, so the list stays
   independent of the code (and can be used to judge tools that do read it).
 - **It says how much it may have missed.** From how often each journey was found, it
-  estimates how many there are in all (the Chao1 estimate). Read it as a rough guide:
+  estimates how many there are in all (the Chao2 estimate, for "found by k of m
+  searches"); when no journey was found twice it gives none. Read it as a rough guide:
   it relies on each search saying which listed journeys it saw again, and a search that
   leaves some out makes the estimate too high.
-- **A web page cannot wipe the list.** One reply may take at most two journeys off it, and
-  the tidy-up step only merges duplicates.
+- **A web page cannot wipe the list.** One reply may take at most two journeys off it
+  (named by id or by name), and may rewrite the words of at most three; every change is
+  kept in `events.jsonl`. The tidy-up step only merges duplicates.
 - **"Found" means the words are on the page.** It does not mean the page is right, or that
   the app still works that way. Names of buttons and screens are hints until someone walks
   the journey in the app.

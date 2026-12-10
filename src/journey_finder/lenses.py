@@ -1,6 +1,7 @@
 """The angles research looks from. Each probe takes one lens, so probes do not all read the
 same pages; later lenses exist to find what the first ones missed."""
 
+from collections.abc import Collection
 from dataclasses import dataclass
 
 
@@ -58,7 +59,8 @@ GAP = Lens(
     "and search for features, screens or uses the list does not cover yet.")
 
 
-def rounds(parallel: int) -> list[tuple[Lens, ...]]:
-    """The fixed lenses in batches of `parallel`; after them every round is one gap probe."""
-    ordered = FIRST_ROUND + LATER_ROUNDS
+def rounds(parallel: int, skip: Collection[str] = ()) -> list[tuple[Lens, ...]]:
+    """The fixed lenses in batches of `parallel`, leaving out those in `skip` (answered in
+    an earlier run); after them every round is one gap probe."""
+    ordered = tuple(lens for lens in FIRST_ROUND + LATER_ROUNDS if lens.key not in skip)
     return [ordered[i:i + parallel] for i in range(0, len(ordered), parallel)]
