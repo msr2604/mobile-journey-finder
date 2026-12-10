@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1 (2026-12-08)
+## 0.1.1 (2026-12-09)
 
 Fixes from a review.
 
@@ -28,6 +28,22 @@ Fixes from a review.
   PyPI; the core pin is `>=0.1,<0.2`. CI also runs on Python 3.15.
 - The blocked hosts sent with each search list each host once, also when the app's own
   source host (github.com for an `owner/name` repository) is already on the list.
+
+From a second review:
+
+- A search angle whose call failed while the others answered is searched once more in
+  the next round, on its own; if it fails again it is given up and research goes on. A
+  round that lost an angle does not count towards "nothing new in 2 rounds".
+- A timed-out call, or one ended by a second Ctrl-C, ends with everything it started:
+  its whole process group is killed, not only `claude`.
+- Page text: inline tags (`<b>`, `<a>`, `<span>`, ...) no longer split a word, so
+  `un<b>believ</b>able` reads "unbelievable". Block tags still part words.
+- Kept page copies expire after 7 days and are written whole (to a part file, then
+  renamed), so an interrupted write is never trusted. A page past 2 MB says it was cut,
+  and a quote not in the part read is "could not be read". A charset Python does not know
+  is read as UTF-8 instead of making the page unreadable.
+- One reply adds at most 25 journeys, as it removes at most 2.
+- README: macOS and Linux only (Windows untested); how long page copies are kept.
 
 ## 0.1.0 (2026-12-08)
 

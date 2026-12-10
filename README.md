@@ -27,8 +27,9 @@ words on it, and plain code goes and looks.
 
 ## Quick start 🚀
 
-You need Python 3.12+ and the [Claude Code](https://claude.com/claude-code) CLI, signed
-in to your Claude plan (`claude auth login`). No API key is used, ever.
+You need Python 3.12+ on macOS or Linux and the [Claude Code](https://claude.com/claude-code)
+CLI, signed in to your Claude plan (`claude auth login`). No API key is used, ever.
+Windows is not tested: Ctrl-C and ending a stuck call rely on POSIX process groups.
 
 ```bash
 pip install mobile-journey-finder
@@ -227,6 +228,9 @@ sequenceDiagram
 - It uses the standard library only, plus
   [mobile-journey-core](https://github.com/msr2604/mobile-journey-core) for the shared
   journey list, catalog and model interface.
+- Cited pages are kept in `research/pages/` for 7 days, so a run soon after reuses them.
+  A page past 2 MB is read only that far; a quote not in that part counts as "could not
+  be read", never "not found".
 - The model runs boxed in: no tools but web search and fetch, none of your Claude settings,
   hooks or memory, and no API keys in its environment.
 - Inside the package: [`src/journey_finder/README.md`](https://github.com/msr2604/mobile-journey-finder/blob/main/src/journey_finder/README.md).

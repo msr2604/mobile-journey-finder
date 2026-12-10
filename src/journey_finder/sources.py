@@ -36,10 +36,12 @@ import importlib
 import importlib.util
 import ipaddress
 import logging
+import os
 import re
 import socket
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -64,6 +66,12 @@ MAX_HOPS = 5                # redirects followed for one page
 REDIRECTS = (301, 302, 303, 307, 308)
 # elements whose content is not the page's text
 HIDDEN = ("script", "style", "noscript", "template")
+# elements inside a line of text: their tags join, so `<b>believ</b>able` stays one word
+INLINE = frozenset(("a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "font",
+                    "i", "kbd", "mark", "q", "s", "samp", "small", "span", "strong", "sub",
+                    "sup", "time", "u", "var"))
+CACHE_DAYS = 7              # a kept copy of a page older than this is read again
+CUT = "\n[journey-finder: the page was longer than 2 MB; the rest was not read]"
 # elements with no content and no end tag: one that is hidden hides nothing after it
 VOID = frozenset(("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
                   "param", "source", "track", "wbr"))
@@ -206,7 +214,9 @@ def page_text(markup: str) -> str:
         if end < 0:                          # a "<" that opens no tag: the rest is text
             out.append(markup[start:])
             break
-        out.append(" ")
+        closing = _TAG_NAME.match(lower, start + 2) if lower.startswith("</", start) else None
+        tag = (name or closing)
+        out.append("" if tag is not None and tag.group() in INLINE else " ")
         i = end + 1
         if name is None:
             continue
@@ -290,6 +300,8 @@ class SourceChecker:
             return Checked.UNREACHABLE
         if quote_on_page(quote, text):
             return Checked.FOUND
+        if text.endswith(CUT):              # the quote may be in the part not read
+            return Checked.UNREACHABLE
         # a page with almost no text (one a script builds) was not really read: what it
         # says is not known, which is not the same as the quote missing from it
         return Checked.NOT_FOUND if len(_words(text)) >= MIN_PAGE_WORDS else Checked.UNREACHABLE
@@ -299,7 +311,8 @@ class SourceChecker:
         A copy that cannot be read or written is done without: the page is read again."""
         cached = self._cache_file(url)
         try:
-            if cached is not None and cached.is_file():
+            if (cached is not None and cached.is_file()
+                    and time.time() - cached.stat().st_mtime < CACHE_DAYS * 86400):
                 return cached.read_text(encoding="utf-8")
         except (OSError, ValueError) as err:
             log.debug("source check could not read its copy of %s: %s", url, err)
@@ -307,7 +320,10 @@ class SourceChecker:
         try:
             if text is not None and cached is not None:
                 cached.parent.mkdir(parents=True, exist_ok=True)
-                cached.write_text(text, encoding="utf-8")
+                # written whole or not at all: a cut-off copy would be trusted later
+                part = cached.with_name(f"{cached.name}.{os.getpid()}.part")
+                part.write_text(text, encoding="utf-8")
+                os.replace(part, cached)
         except OSError as err:
             log.debug("source check could not keep a copy of %s: %s", url, err)
         return text
@@ -529,8 +545,14 @@ def fetch_public_page(url: str) -> str | None:
             kind = response.headers.get_content_type()
             if not (kind.startswith("text/") or kind.endswith(("json", "xml"))):
                 return None
-            raw = response.read(MAX_BYTES)
+            raw = response.read(MAX_BYTES + 1)
             charset = response.headers.get_content_charset() or "utf-8"
     except (urllib.error.URLError, OSError, ValueError):
         return None
-    return page_text(raw.decode(charset, errors="replace"))
+    cut = len(raw) > MAX_BYTES
+    try:
+        markup = raw[:MAX_BYTES].decode(charset, errors="replace")
+    except LookupError:                      # a charset Python does not know
+        markup = raw[:MAX_BYTES].decode("utf-8", errors="replace")
+    text = page_text(markup)
+    return text + CUT if cut else text

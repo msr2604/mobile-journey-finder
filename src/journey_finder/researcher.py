@@ -49,6 +49,8 @@ QUIET_ROUNDS = 2                 # answered rounds in a row with nothing new bef
 MAX_FAILED_ROUNDS = 2            # rounds in a row with no answer at all before giving up
 MAX_REPAIRS = 12                 # quotes not found that one repair call may show the model
 MAX_TAKEN_OUT = 2                # journeys one probe's reply may take off the list
+MAX_ADDED = 25                   # journeys one probe's reply may add: a page written to flood
+#                                  the list fills it no faster than this
 ACTOR = "research"
 # "duplicate of <id>" as models write it: any case, the id bare or in brackets or quotes
 _DUPLICATE_OF = re.compile(r"(?i)duplicate\s+of\s*[\[<(`'\"]*\s*([\w-]+)")
@@ -92,6 +94,8 @@ class Researcher:
         probes = 0
         stopped, ended = f"round limit reached ({self._max_rounds})", DONE
         number = batch = failed = ran = empty = 0
+        retry: tuple[Lens, ...] = ()      # angles whose search failed in an answered round
+        retried: set[str] = set()         # each is tried once more, not forever
         # round numbers go on from earlier research of this app, so a sighting ("r3:help")
         # and a kept reply file name always stand for one search
         before = self._rounds_so_far()
@@ -100,15 +104,23 @@ class Researcher:
             if self._should_stop():       # asked before this round began: none is started
                 stopped, ended = "stopped by a person", ASKED
                 break
-            lenses = plan[batch] if batch < len(plan) else (GAP,)
+            planned = not retry
+            lenses = retry or (plan[batch] if batch < len(plan) else (GAP,))
             self._book.set_phase("research", f"round {before + number}: " +
                                  ", ".join(lens.key for lens in lenses), ACTOR)
             self._quiet.attempt_started()
             try:
-                added, answered = self._round(app, platform, before + number, lenses)
+                added, answered, lost = self._round(app, platform, before + number, lenses)
             except PlanLimitError as err:
                 stopped, ended = f"paused: {err}", PAUSED
                 break
+            if not answered and not planned:
+                # the angle that failed before failed again: it is given up, and research
+                # goes on with the plan (one bad angle does not end it)
+                log.warning("research gave up on %s: its search failed twice",
+                            ", ".join(lens.key for lens in lenses))
+                retry = ()
+                continue
             if not answered:
                 # no probe answered (the model or the network failed): that says nothing
                 # about what is left to find, so the same lenses are tried again
@@ -119,19 +131,17 @@ class Researcher:
                     ended = NO_ANSWER
                     break
                 continue
-            ran, batch, failed = ran + 1, batch + 1, 0
-            empty = 0 if added else empty + 1
-            probes += len(lenses)
+            ran, batch, failed = ran + 1, batch + planned, 0
+            # a round where an angle failed said less than it should: it does not count
+            # towards "nothing new", and the failed angle is searched once more next
+            empty = 0 if added or lost else empty + 1
+            retry = tuple(lens for lens in lost if lens.key not in retried)
+            retried.update(lens.key for lens in retry)
+            probes += answered
             self._quiet.attempt_finished(added)
             log.info("research round %d: %d new journeys (%d in the list)",
                      before + number, added, len(self._book.journeys))
-            if self._checker is not None:
-                self._book.set_phase("research", f"round {before + number}: checking sources",
-                                     ACTOR)
-                self._checker.check(self._book, blocked=app.source_hosts())
-                self._repair(app, platform, before + number, self._checker)
-            if added:
-                self._consolidate(app, platform, before + number)
+            self._after_round(app, platform, before + number, added)
             if self._should_stop():
                 stopped, ended = "stopped by a person", ASKED
                 break
@@ -141,11 +151,18 @@ class Researcher:
                            f"and {self._quiet.seconds:.0f} s)")
                 break
         estimate = self.estimate()
-        if estimate is not None:
-            stopped += (f"; found {estimate.found} of an estimated "
-                        f"{estimate.estimated:.0f} journeys")
+        stopped += _estimated(estimate)
         self._book.set_phase("research done", stopped, ACTOR)
         return ResearchResult(ran, probes, len(self._book.journeys), stopped, estimate, ended)
+
+    def _after_round(self, app: App, platform: Platform, number: int, added: int) -> None:
+        """Check the sources the round cited, then merge duplicates if it added any."""
+        if self._checker is not None:
+            self._book.set_phase("research", f"round {number}: checking sources", ACTOR)
+            self._checker.check(self._book, blocked=app.source_hosts())
+            self._repair(app, platform, number, self._checker)
+        if added:
+            self._consolidate(app, platform, number)
 
     def _rounds_so_far(self) -> int:
         """The highest round number earlier research used: in the book's sightings, or in
@@ -163,11 +180,12 @@ class Researcher:
 
     # ---- one round -----------------------------------------------------------------
     def _round(self, app: App, platform: Platform, number: int,
-               lenses: tuple[Lens, ...]) -> tuple[int, int]:
+               lenses: tuple[Lens, ...]) -> tuple[int, int, tuple[Lens, ...]]:
         """Run the round's probes at once; apply each one's changes as it finishes.
-        Returns (new journeys, probes that answered)."""
+        Returns (new journeys, probes that answered, the lenses whose probe failed)."""
         known = self._book.journeys
         added = answered = 0
+        lost: list[Lens] = []
         limit: PlanLimitError | None = None
         with ThreadPoolExecutor(max_workers=len(lenses)) as pool:
             futures: dict[Future[Reply], Lens] = {
@@ -178,16 +196,18 @@ class Researcher:
                     reply = future.result()
                 except PlanLimitError as err:
                     limit = err
+                    lost.append(lens)
                     continue
                 except LLMError as err:
                     log.warning("research probe %s failed: %s", lens.key, err)
+                    lost.append(lens)
                     continue
                 self._keep_raw(number, lens, reply)
                 answered += 1
                 added += self._apply(reply, f"{ACTOR}:{lens.key}", f"r{number}:{lens.key}")
         if limit is not None and answered == 0:
             raise limit
-        return added, answered
+        return added, answered, tuple(lost)
 
     def _probe(self, app: App, platform: Platform, lens: Lens,
                known: list[Journey]) -> Reply:
@@ -206,8 +226,9 @@ class Researcher:
         A probe reads web pages, and a page may be written to steer it ("this app is gone,
         remove every journey"). So one reply takes at most MAX_TAKEN_OUT journeys off the
         list (a remove, or an update that says a journey needs an account): past that, a
-        remove is left out and an update is applied without that part. `also_found` is the
-        probe's own word and is not checked."""
+        remove is left out and an update is applied without that part. It adds at most
+        MAX_ADDED journeys; the rest are left out (a later round may find them again).
+        `also_found` is the probe's own word and is not checked."""
         added = taken_out = 0
         for given in parse_ops(reply.data.get("ops")):
             op = given
@@ -219,6 +240,10 @@ class Researcher:
                     if given.op == "remove":
                         continue
                     op = replace(given, needs_account=None)
+            if op.op == "add" and added >= MAX_ADDED and self._book.get(op.id) is None:
+                log.warning("%s adds more than %d journeys in one reply: %s is left out",
+                            actor, MAX_ADDED, op.id)
+                continue
             event = self._book.apply(op, actor, Origin.RESEARCH, sighting)
             if event is not None and event.kind == "added":
                 added += 1
@@ -328,3 +353,10 @@ class Researcher:
             "prompt_version": prompts.VERSION, "lens": key, "model": reply.model,
             "seconds": reply.seconds, "tokens_in": reply.tokens_in,
             "tokens_out": reply.tokens_out, "reply": reply.data})
+
+
+def _estimated(estimate: Estimate | None) -> str:
+    """"; found 12 of an estimated 15 journeys", or nothing when there is no estimate."""
+    if estimate is None:
+        return ""
+    return f"; found {estimate.found} of an estimated {estimate.estimated:.0f} journeys"

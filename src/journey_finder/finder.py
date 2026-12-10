@@ -9,6 +9,8 @@ journey list is saved as it grows, so stopping early (Ctrl-C, `should_stop`) kee
 that was found.
 """
 
+import os
+import signal
 import subprocess
 import threading
 from collections.abc import Callable, Sequence
@@ -52,11 +54,11 @@ class ModelCalls:
         with self._lock:
             self._running.add(process)
             if self._stopped:
-                process.kill()
+                _end(process)
         try:
             out, err = process.communicate(input, timeout=timeout)
         except subprocess.TimeoutExpired:
-            process.kill()
+            _end(process)
             process.communicate()
             raise
         finally:
@@ -68,7 +70,18 @@ class ModelCalls:
         with self._lock:
             self._stopped = True
             for process in self._running:
-                process.kill()
+                _end(process)
+
+
+def _end(process: "subprocess.Popen[Any]") -> None:
+    """End a call and everything it started: it leads a process group of its own (its pid
+    is the group's id), so the whole group is killed, not only `claude` itself."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass                                 # already gone
+    except AttributeError:                   # no process groups here (not POSIX)
+        process.kill()
 
 
 def find_journeys(app: App, platform: Platform, folder: Path, *, llm: LLM | None = None,
