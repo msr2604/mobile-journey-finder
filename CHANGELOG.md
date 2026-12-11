@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.2 (unreleased)
+## 0.1.2 (2026-12-10)
 
 - Needs mobile-journey-core 0.1.2 (research no longer fetches private addresses; the API
   backend says at once what is missing).
