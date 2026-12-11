@@ -25,8 +25,8 @@ def test_the_version_is_the_same_everywhere() -> None:
 
 
 def test_links_into_the_repository_point_at_files_that_exist() -> None:
-    docs = [ROOT / "README.md", ROOT / "CONTRIBUTING.md", ROOT / "docs" / "SIMILAR.md",
-            ROOT / "src" / "journey_finder" / "README.md"]
+    docs = [ROOT / "README.md", ROOT / "CONTRIBUTING.md", ROOT / "SECURITY.md",
+            *sorted((ROOT / "docs").glob("*.md")), ROOT / "src" / "journey_finder" / "README.md"]
     pattern = re.compile(re.escape(REPO) + r"/(?:blob|tree)/main/([^)\s#]+)"
                          r"|raw\.githubusercontent\.com/msr2604/mobile-journey-finder/main/"
                          r"([^)\s]+)")
