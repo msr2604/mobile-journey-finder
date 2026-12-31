@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The README links to a map of the sister packages.
+
 ## 0.1.2 (2026-12-10)
 
 - Needs mobile-journey-core 0.1.2 (research no longer fetches private addresses; the API

@@ -69,6 +69,7 @@ print(result.journeys, "journeys;", result.stopped)
 - [output](https://github.com/msr2604/mobile-journey-finder/blob/main/docs/output.md): every file and field
 - [how it works](https://github.com/msr2604/mobile-journey-finder/blob/main/docs/how-it-works.md) and [checking quotes](https://github.com/msr2604/mobile-journey-finder/blob/main/docs/checking-quotes.md)
 - [safety](https://github.com/msr2604/mobile-journey-finder/blob/main/docs/safety.md), [what leaves your machine](https://github.com/msr2604/mobile-journey-finder/blob/main/docs/what-leaves-your-machine.md), [responsible use](https://github.com/msr2604/mobile-journey-finder/blob/main/docs/responsible-use.md)
+- [the family map](https://github.com/msr2604/mobile-journeys/blob/main/docs/ARCHITECTURE.md#-the-packages): the sister packages, and when to use which
 - [similar tools](https://github.com/msr2604/mobile-journey-finder/blob/main/docs/SIMILAR.md) · [inside the package](https://github.com/msr2604/mobile-journey-finder/blob/main/src/journey_finder/README.md)
 
 ## 🤝 Help
